@@ -21,7 +21,7 @@ export function requiredAssets(songs) {
   for (const s of songs) {
     const prefix = String(s.id).padStart(2, '0') + '/';
     result.set(prefix + 'notes.json', 'application/json'); result.set(prefix + 'score.pdf', 'application/pdf'); result.set(prefix + 'score.mscz', 'application/octet-stream');
-    for (let i = 1; i <= s.pages; i++) result.set(prefix + `page-${i}.webp`, 'image/webp');
+    for (let i = 1; i <= s.pages; i++) { result.set(prefix + `page-${i}.webp`, 'image/webp'); if(s.annotationLayers)result.set(prefix + `page-${i}.svgd`, 'application/octet-stream'); }
   }
   return result;
 }
@@ -30,7 +30,8 @@ export function validateManifest(input) {
   const ids = new Set(), songs = [];
   for (const s of input.songs) {
     if (!Number.isInteger(s.id) || s.id < 1 || s.id > 34 || ids.has(s.id) || typeof s.title !== 'string' || !s.title || s.title.length > 150 || !Number.isInteger(s.stars) || s.stars < 1 || s.stars > 5 || !Number.isInteger(s.pages) || s.pages < 1 || s.pages > 30 || !Number.isFinite(s.duration) || s.duration <= .5 || s.duration > 3600 || !Array.isArray(s.sourcePages) || s.sourcePages.length !== 2 || !s.sourcePages.every(n => Number.isInteger(n) && n >= 1 && n < 1000)) throw new Error('曲一覧の形式が正しくありません。保存用ファイルを取得し直してください。');
-    ids.add(s.id); songs.push({ id: s.id, title: s.title, stars: s.stars, pages: s.pages, duration: s.duration, sourcePages: s.sourcePages });
+    if(s.annotationLayers!==undefined&&typeof s.annotationLayers!=='boolean')throw new Error('表示層の形式が正しくありません。');
+    ids.add(s.id); songs.push({ id: s.id, title: s.title, stars: s.stars, pages: s.pages, duration: s.duration, sourcePages: s.sourcePages, annotationLayers:s.annotationLayers===true });
   }
   const required = requiredAssets(songs), found = new Set(); let total = 0;
   if (input.assets.length !== required.size) throw new Error('譜面または再生データが不足しています。');

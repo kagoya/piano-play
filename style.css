@@ -37,3 +37,5 @@ body.score-only .score-page{margin:0;box-shadow:none;border:0;min-width:0}
 body.score-only .score-paper{aspect-ratio:var(--crop-aspect);overflow:hidden}
 body.score-only .score-paper img{position:absolute;left:0;top:var(--crop-shift);width:100%;height:auto}
 .score-header-mask{display:none}body.score-only .score-header-mask:not([hidden]){display:block;position:absolute;top:var(--header-top);height:var(--header-height);width:7.5%;background:#fff;z-index:1;pointer-events:none}body.score-only .score-header-left{left:0}body.score-only .score-header-right{right:0}
+
+#showFingers,#showSolfege{white-space:nowrap;font-size:12px}#showFingers[aria-pressed=true],#showSolfege[aria-pressed=true],#scoreOnlyFingers[aria-pressed=true],#scoreOnlySolfege[aria-pressed=true]{background:var(--mint);color:var(--ink)}.score-only-controls{flex-wrap:wrap;max-width:calc(100vw - 24px)}.score-only-controls button{white-space:nowrap}
