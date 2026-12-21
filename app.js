@@ -85,7 +85,7 @@ document.querySelectorAll('[data-stars]').forEach(b => b.addEventListener('click
 $('favoritesOnly').addEventListener('click', () => { onlyFavorites = !onlyFavorites; $('favoritesOnly').setAttribute('aria-pressed', String(onlyFavorites)); $('favoritesOnly').textContent = onlyFavorites ? '♥ お気に入り' : '♡ お気に入り'; renderList(); });
 $('favoriteButton').addEventListener('click', () => { if (!selected) return; if (favorites.has(selected.id)) favorites.delete(selected.id); else favorites.add(selected.id); store.set('favorites', [...favorites]); updateFavorite(); renderList(); });
 $('openLibrary').addEventListener('click', () => showLibrary(true)); $('closeLibrary').addEventListener('click', () => showLibrary(false)); $('backdrop').addEventListener('click', () => showLibrary(false));
-$('play').addEventListener('click', async () => { if (!ready) return; if (player.playing) player.pause(); else { $('play').disabled = true; try { await player.play(); } catch (e) { toast(e.message); } finally { $('play').disabled = !ready; } } });
+$('play').addEventListener('click', async () => { if (!ready) return; if (player.playing) player.pause(); else { $('play').disabled = true; try { await player.play(); } catch (e) { $('status').textContent='音源の読み込み失敗'; toast(e.message); } finally { $('play').disabled = !ready; } } });
 $('pauseFollowing').addEventListener('click', () => player.pause());
 $('restart').addEventListener('click', () => player.seek(player.mode === 'ab' ? player.a : 0));
 $('progress').addEventListener('input', () => { if (ready) player.seek(Number($('progress').value)); });
@@ -106,6 +106,7 @@ function setZoom(value) { zoom = clamp(value, .75, 2); $('score').style.setPrope
 $('zoomOut').addEventListener('click', () => setZoom(zoom - .25)); $('zoomIn').addEventListener('click', () => setZoom(zoom + .25));
 $('pageSelect').addEventListener('change', () => { const element = $('page-' + $('pageSelect').value), y = element.getBoundingClientRect().top + window.scrollY - 80; window.scrollTo({ top: y, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); });
 $('helpButton').addEventListener('click', () => $('help').showModal()); $('closeHelp').addEventListener('click', () => $('help').close());
+player.addEventListener('loading', () => {$('status').textContent='ピアノ音源を準備中…';});
 player.addEventListener('change', updateTransport); player.addEventListener('tick', updateTransport); player.addEventListener('interrupted', () => toast('再生を一時停止しました。続けるには「再生」を押してください。'));
 document.addEventListener('visibilitychange', () => { if (document.hidden) player.pause(); }); window.addEventListener('pagehide', () => player.pause());
 document.addEventListener('keydown', e => { if (e.code === 'Space' && !/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement.tagName) && !$('help').open) { e.preventDefault(); $('play').click(); } if (e.key === 'Escape') showLibrary(false); });
@@ -133,8 +134,8 @@ const prepareShell=(async()=>{
     if (!existing?.active || existing.active.scriptURL!==new URL('./sw.js',import.meta.url).href) await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
     else existing.update().catch(()=>{});
     await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),25000))]);
-    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v3');
-    for(const file of ['index.html','app.js','library.js','player.js','follow.js','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリの保存データが不足しています。オンラインで開き直してください。');
+    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v4');
+    for(const file of ['index.html','app.js','library.js','player.js','piano-samples.js','piano.bank','follow.js','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリとピアノ音源の保存データが不足しています。オンラインで開き直してください。');
     offlineShellReady=true;const info=await metadata();if(info)$('storageState').textContent=`${info.songs.length}曲 保存済み · PCなしで使えます`;
     $('offlineHint').textContent='アプリ本体の保存は完了しています。34曲の保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';
   }catch(e){$('offlineHint').textContent=e.message;$('storageState').textContent='オフライン準備が未完了です';}

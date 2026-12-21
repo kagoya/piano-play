@@ -1,5 +1,5 @@
-// Local Web Audio piano-like synthesizer. The rate changes the musical clock,
-// never oscillator frequencies, so pitch is preserved at every practice speed.
+// Recorded grand piano. Practice speed changes the musical clock, not pitch.
+import { PianoSamples } from './piano-samples.js';
 export const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 export function lowerBound(notes, value) {
   let lo = 0, hi = notes.length;
@@ -15,6 +15,7 @@ export class PianoPlayer extends EventTarget {
   constructor() {
     super(); this.notes = []; this.duration = 0; this.rate = 1; this.mode = 'off'; this.a = 0; this.b = 0;
     this.playing = false; this.base = 0; this.anchor = 0; this.voices = new Set(); this.volume = .7; this.muted = [false, false]; this.generation = 0;
+    this.samples = new PianoSamples();
   }
   signal(type) { this.dispatchEvent(new Event(type)); }
   load(data) {
@@ -32,9 +33,6 @@ export class PianoPlayer extends EventTarget {
     this.master = this.ctx.createGain(); this.master.gain.value = this.volume * .6; this.master.connect(compressor);
     this.hands = [this.ctx.createGain(), this.ctx.createGain()];
     this.hands.forEach((g, i) => { g.gain.value = this.muted[i] ? 0 : 1; g.connect(this.master); });
-    const real = new Float32Array(20), imag = new Float32Array(20);
-    for (let i = 1; i < imag.length; i++) imag[i] = (i % 2 ? 1 : .65) / Math.pow(i, 1.75);
-    this.wave = this.ctx.createPeriodicWave(real, imag);
     this.ctx.addEventListener('statechange', () => {
       if (this.playing && ['suspended', 'interrupted', 'closed'].includes(this.ctx.state)) { this.pause(); this.signal('interrupted'); }
     });
@@ -43,6 +41,10 @@ export class PianoPlayer extends EventTarget {
     if (this.playing || !this.notes.length) return;
     this.ensureAudio(); const gen = ++this.generation; await this.ctx.resume();
     if (gen !== this.generation) return;
+    this.signal('loading');
+    await this.samples.prepare(this.ctx, this.notes);
+    if (gen !== this.generation) return;
+    await this.ctx.resume();
     if (this.ctx.state !== 'running') throw new Error('音声を開始できませんでした。もう一度「再生」を押してください。');
     if (this.base >= this.end - .01 || (this.mode === 'ab' && this.base < this.a)) this.base = this.loopStart ?? 0;
     this.playing = true; this.anchor = this.ctx.currentTime + .04;
@@ -85,20 +87,20 @@ export class PianoPlayer extends EventTarget {
   sound(note, when, duration) {
     if (duration <= 0) return;
     const ctx = this.ctx, start = Math.max(ctx.currentTime, when), length = Math.max(.01, duration), end = start + length;
-    const osc = ctx.createOscillator(), body = ctx.createOscillator(), gain = ctx.createGain(), bodyGain = ctx.createGain();
-    const hz = 440 * Math.pow(2, (note[2] - 69) / 12), velocity = Math.pow(note[3] / 127, 1.35) * .22;
-    osc.setPeriodicWave(this.wave); osc.frequency.value = hz; body.type = 'sine'; body.frequency.value = hz * 1.0004;
-    osc.connect(gain); body.connect(bodyGain); gain.connect(this.hands[note[4] === 0 ? 0 : 1]); bodyGain.connect(this.hands[note[4] === 0 ? 0 : 1]);
-    const decay = Math.max(.35, 2.7 - note[2] / 65), held = velocity * Math.exp(-length / decay);
-    gain.gain.setValueAtTime(.0001, start); gain.gain.linearRampToValueAtTime(velocity, start + .006); gain.gain.exponentialRampToValueAtTime(Math.max(.0001, held), end); gain.gain.exponentialRampToValueAtTime(.0001, end + .10);
-    bodyGain.gain.setValueAtTime(.0001, start); bodyGain.gain.linearRampToValueAtTime(velocity * .45, start + .009); bodyGain.gain.exponentialRampToValueAtTime(Math.max(.0001, held * .45), end); bodyGain.gain.exponentialRampToValueAtTime(.0001, end + .13);
-    const voice = { osc, body, gain, bodyGain }; this.voices.add(voice);
-    osc.onended = () => { this.voices.delete(voice); osc.disconnect(); body.disconnect(); gain.disconnect(); bodyGain.disconnect(); };
-    osc.start(start); body.start(start); osc.stop(end + .14); body.stop(end + .14);
+    const sample = this.samples.forNote(note[2]), source = ctx.createBufferSource(), gain = ctx.createGain();
+    source.buffer = sample.buffer; source.playbackRate.value = sample.rate;
+    source.connect(gain); gain.connect(this.hands[note[4] === 0 ? 0 : 1]);
+    const velocity = Math.pow(note[3] / 127, 1.3), release = .22 + clamp((72-note[2])/90,0,.22);
+    // The recording supplies attack and natural decay; damp only at key release.
+    gain.gain.setValueAtTime(0,start);gain.gain.linearRampToValueAtTime(velocity,start+.003);
+    gain.gain.setValueAtTime(velocity,end);gain.gain.exponentialRampToValueAtTime(.0001,end+release);
+    const voice={source,gain};this.voices.add(voice);
+    source.onended=()=>{this.voices.delete(voice);source.disconnect();gain.disconnect();};
+    source.start(start);source.stop(end+release+.02);
   }
   stopVoices() {
     for (const v of this.voices) {
-      try { v.osc.stop(); v.body.stop(); v.gain.disconnect(); v.bodyGain.disconnect(); } catch {}
+      try { v.source.stop(); v.gain.disconnect(); } catch {}
     }
     this.voices.clear();
   }
