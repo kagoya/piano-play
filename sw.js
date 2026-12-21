@@ -1,0 +1,29 @@
+const SCOPE = new URL('./', self.location.href).pathname;
+const PREFIX = `piano-offline:${SCOPE}:`;
+const CACHE = PREFIX + 'v1';
+const FILES = ['index.html', 'app.js', 'library.js', 'player.js', 'style.css', 'icon.svg', 'icon-192.png', 'icon-512.png', 'manifest.webmanifest'];
+self.addEventListener('install', event => {
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    await cache.addAll(FILES.map(file => new Request(new URL(file, self.location.href), {cache:'reload'})));
+    await self.skipWaiting();
+  })());
+});
+self.addEventListener('activate', event => {
+  event.waitUntil((async () => {
+    for (const key of await caches.keys()) if (key.startsWith(PREFIX) && key !== CACHE) await caches.delete(key);
+    await self.clients.claim();
+  })());
+});
+self.addEventListener('fetch', event => {
+  const url = new URL(event.request.url);
+  if (event.request.method !== 'GET' || url.origin !== self.location.origin || !url.pathname.startsWith(SCOPE)) return;
+  const name = url.pathname.slice(SCOPE.length);
+  if (name !== '' && !FILES.includes(name)) return;
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    const key = event.request.mode === 'navigate' ? new URL('index.html', self.location.href) : event.request;
+    const saved = await cache.match(key, {ignoreSearch:true});
+    return saved || fetch(event.request);
+  })());
+});

@@ -1,0 +1,139 @@
+import { metadata, asset, jsonAsset, importLibrary, verifyStored } from './library.js';
+import { PianoPlayer, clamp } from './player.js';
+const $ = id => document.getElementById(id), player = new PianoPlayer();
+const store = { get(k, fallback) { try { return JSON.parse(localStorage.getItem('piano.' + k)) ?? fallback; } catch { return fallback; } }, set(k, v) { try { localStorage.setItem('piano.' + k, JSON.stringify(v)); } catch {} } };
+let songs = [], selected = null, starFilter = 0, onlyFavorites = false, favorites = new Set(store.get('favorites', [])), zoom = 1, requestId = 0, ready = false, toastTimer;
+const time = value => { const s = Math.max(0, Math.floor(value || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+function toast(message) { $('toast').textContent = message; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 4000); }
+async function getJSON(path) {
+  if (path === '/data/catalog.json') return (await metadata())?.songs || [];
+  const match = path.match(/^\/data\/(\d{2}\/notes\.json)$/);
+  if (!match) throw new Error('保存データを読み込めません。');
+  return jsonAsset(match[1]);
+}
+let objectURLs = [];
+function revokeURLs() { for (const url of objectURLs) URL.revokeObjectURL(url); objectURLs = []; }
+function blobURL(blob) { const url = URL.createObjectURL(blob); objectURLs.push(url); return url; }
+function renderList() {
+  const query = $('search').value.trim().normalize('NFKC').toLocaleLowerCase('ja');
+  const filtered = songs.filter(s => (!starFilter || s.stars === starFilter) && (!onlyFavorites || favorites.has(s.id)) && s.title.normalize('NFKC').toLocaleLowerCase('ja').includes(query));
+  $('songCount').textContent = `${filtered.length}曲 / 全${songs.length}曲`; $('songList').replaceChildren();
+  for (const song of filtered) {
+    const b = document.createElement('button'); b.className = 'song-item' + (selected?.id === song.id ? ' active' : ''); b.setAttribute('aria-current', selected?.id === song.id ? 'true' : 'false');
+    const num = document.createElement('span'); num.className = 'num'; num.textContent = String(song.id).padStart(2, '0');
+    const info = document.createElement('span'); info.className = 'song-info';
+    const title = document.createElement('span'); title.className = 'title'; title.textContent = song.title;
+    const details = document.createElement('span'); details.className = 'details';
+    const stars = document.createElement('span'); stars.className = 'stars'; stars.textContent = '★'.repeat(song.stars);
+    const duration = document.createElement('span'); duration.textContent = `${time(song.duration)} · ${song.pages}ページ`;
+    details.append(stars, duration); info.append(title, details); b.append(num, info);
+    if (favorites.has(song.id)) { const heart = document.createElement('span'); heart.className = 'heart'; heart.textContent = '♥'; b.append(heart); }
+    b.addEventListener('click', () => selectSong(song)); $('songList').append(b);
+  }
+  if (!filtered.length) { const p = document.createElement('p'); p.className = 'empty'; p.textContent = '該当する曲がありません。'; $('songList').append(p); }
+}
+function showLibrary(open) { $('library').classList.toggle('open', open); $('backdrop').hidden = !open; $('openLibrary').setAttribute('aria-expanded', String(open)); if (open) $('search').focus(); }
+function updateFavorite() { const on = selected && favorites.has(selected.id); $('favoriteButton').textContent = on ? '♥' : '♡'; $('favoriteButton').setAttribute('aria-pressed', String(!!on)); $('favoriteButton').setAttribute('aria-label', on ? 'お気に入りから削除' : 'お気に入りに追加'); }
+async function selectSong(song) {
+  const id = ++requestId; player.pause(); ready = false; selected = song; store.set('lastSong', song.id); showLibrary(false); renderList(); updateFavorite();
+  $('play').disabled = true; $('status').textContent = '読み込み中'; $('songTitle').textContent = song.title; $('songNumber').textContent = `NO. ${String(song.id).padStart(2, '0')} / MY PIANO COLLECTION`;
+  $('songMeta').textContent = `難易度 ${'★'.repeat(song.stars)}　·　${song.pages}ページ　·　原本 p.${song.sourcePages.join('–')}`;
+  document.title = `${song.title} — わたしのピアノ`; $('duration').textContent = time(song.duration); $('currentTime').textContent = '0:00'; $('progress').value = 0;
+  $('repeat').value = 'off'; $('practiceHint').textContent = '速度を変えても、音程はそのまま。';
+  const prefix = String(song.id).padStart(2, '0') + '/';
+  try {
+    const [data, pdf, mscz, ...pages] = await Promise.all([jsonAsset(prefix + 'notes.json'), asset(prefix + 'score.pdf'), asset(prefix + 'score.mscz'), ...Array.from({length:song.pages},(_,i)=>asset(prefix + `page-${i+1}.webp`))]);
+    if (id !== requestId) return;
+    if (!Array.isArray(data.notes) || !data.notes.length || !Number.isFinite(data.duration) || data.duration <= .5) throw new Error('再生データが正しくありません。');
+    revokeURLs(); $('pdfLink').href = blobURL(pdf); $('msczLink').href = blobURL(mscz); $('msczLink').download = song.title + '.mscz';
+    $('pageCount').textContent = `全${song.pages}ページ`; $('pageSelect').replaceChildren(); $('score').replaceChildren();
+    for (let index=0;index<pages.length;index++) {
+      const p=index+1, option=document.createElement('option');option.value=p;option.textContent=`${p} / ${song.pages}`;$('pageSelect').append(option);
+      const page=document.createElement('div');page.className='score-page';page.id=`page-${p}`;
+      const img=document.createElement('img');img.src=blobURL(pages[index]);img.alt=`${song.title} 楽譜 ${p}ページ`;img.loading=p===1?'eager':'lazy';img.decoding='async';img.width=1839;img.height=2600;
+      img.addEventListener('error',()=>{if(selected?.id===song.id)toast('譜面を表示できません。保存用ファイルから復元してください。');});
+      const caption=document.createElement('div');caption.className='page-caption';caption.textContent=`${String(song.id).padStart(2,'0')} · ${song.title}　/　${p}`;page.append(img,caption);$('score').append(page);
+    }
+    player.load(data); player.setRate(Number($('speed').value)); ready=true; $('play').disabled=false; $('status').textContent='再生できます'; updateTransport();
+  } catch(e) { if(id===requestId){$('status').textContent='読み込み失敗';toast(e.message);} }
+}
+function updateTransport() {
+  const pos = player.position; $('currentTime').textContent = time(pos); $('progress').max = player.duration || 100; $('progress').value = pos; $('progress').setAttribute('aria-valuetext', time(pos));
+  $('playLabel').textContent = player.playing ? '一時停止' : '再生'; $('playIcon').textContent = player.playing ? 'Ⅱ' : '▶'; $('play').setAttribute('aria-label', player.playing ? '一時停止' : '再生');
+  if (ready) $('status').textContent = player.playing ? '再生中' : pos >= player.duration && player.duration ? '再生終了' : '再生できます';
+  $('aTime').textContent = time(player.a); $('bTime').textContent = time(player.b);
+  const range = $('loopRange'); range.hidden = player.mode !== 'ab'; range.style.left = `${player.duration ? player.a / player.duration * 100 : 0}%`; range.style.width = `${player.duration ? (player.b - player.a) / player.duration * 100 : 0}%`;
+}
+$('search').addEventListener('input', renderList);
+document.querySelectorAll('[data-stars]').forEach(b => b.addEventListener('click', () => { starFilter = Number(b.dataset.stars); document.querySelectorAll('[data-stars]').forEach(x => { const on = x === b; x.classList.toggle('selected', on); x.setAttribute('aria-pressed', String(on)); }); renderList(); }));
+$('favoritesOnly').addEventListener('click', () => { onlyFavorites = !onlyFavorites; $('favoritesOnly').setAttribute('aria-pressed', String(onlyFavorites)); $('favoritesOnly').textContent = onlyFavorites ? '♥ お気に入り' : '♡ お気に入り'; renderList(); });
+$('favoriteButton').addEventListener('click', () => { if (!selected) return; if (favorites.has(selected.id)) favorites.delete(selected.id); else favorites.add(selected.id); store.set('favorites', [...favorites]); updateFavorite(); renderList(); });
+$('openLibrary').addEventListener('click', () => showLibrary(true)); $('closeLibrary').addEventListener('click', () => showLibrary(false)); $('backdrop').addEventListener('click', () => showLibrary(false));
+$('play').addEventListener('click', async () => { if (!ready) return; if (player.playing) player.pause(); else { $('play').disabled = true; try { await player.play(); } catch (e) { toast(e.message); } finally { $('play').disabled = !ready; } } });
+$('restart').addEventListener('click', () => player.seek(player.mode === 'ab' ? player.a : 0));
+$('progress').addEventListener('input', () => { if (ready) player.seek(Number($('progress').value)); });
+function setSpeed() { player.setRate(Number($('speed').value)); store.set('speed', Number($('speed').value)); }
+$('speed').value = String(store.get('speed', 1)); if ($('speed').selectedIndex < 0) $('speed').value = '1'; $('speed').addEventListener('change', setSpeed);
+for (const [id, delta] of [['slower', -1], ['faster', 1]]) $(id).addEventListener('click', () => { $('speed').selectedIndex = clamp($('speed').selectedIndex + delta, 0, $('speed').options.length - 1); setSpeed(); });
+$('repeat').addEventListener('change', () => { if (!ready) { $('repeat').value = 'off'; return; } player.setLoop($('repeat').value); $('practiceHint').textContent = player.mode === 'ab' ? 'バーで位置を選び、A・Bを押して区間を設定。' : player.mode === 'all' ? '曲の最後まで進むと、先頭に戻ります。' : '速度を変えても、音程はそのまま。'; });
+function setMarker(which) {
+  if (!ready) return; const pos = player.position;
+  if (which === 'a') { if (pos > player.b - .5) { toast('開始位置Aは、終了位置Bより0.5秒以上前にしてください。'); return; } player.setLoop(player.mode, pos, player.b); }
+  else { if (pos < player.a + .5) { toast('終了位置Bは、開始位置Aより0.5秒以上後にしてください。'); return; } player.setLoop(player.mode, player.a, pos); }
+  toast(`${which.toUpperCase()}を ${time(pos)} に設定しました`);
+}
+$('setA').addEventListener('click', () => setMarker('a')); $('setB').addEventListener('click', () => setMarker('b')); $('resetAB').addEventListener('click', () => { if (ready) { player.setLoop(player.mode, 0, player.duration); toast('区間を曲全体に戻しました'); } });
+$('volume').value = String(store.get('volume', 70)); player.setVolume(Number($('volume').value) / 100); $('volume').addEventListener('input', () => { player.setVolume(Number($('volume').value) / 100); store.set('volume', Number($('volume').value)); });
+for (const [id, hand] of [['muteLeft', 'left'], ['muteRight', 'right']]) $(id).addEventListener('click', () => { const muted = $(id).getAttribute('aria-pressed') !== 'true'; $(id).setAttribute('aria-pressed', String(muted)); $(id).textContent = `${hand === 'left' ? '左手' : '右手'} ${muted ? 'OFF' : 'ON'}`; player.mute(hand, muted); });
+function setZoom(value) { zoom = clamp(value, .75, 2); $('score').style.setProperty('--zoom', zoom); $('zoomLabel').textContent = Math.round(zoom * 100) + '%'; }
+$('zoomOut').addEventListener('click', () => setZoom(zoom - .25)); $('zoomIn').addEventListener('click', () => setZoom(zoom + .25));
+$('pageSelect').addEventListener('change', () => { const element = $('page-' + $('pageSelect').value), y = element.getBoundingClientRect().top + window.scrollY - 80; window.scrollTo({ top: y, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); });
+$('helpButton').addEventListener('click', () => $('help').showModal()); $('closeHelp').addEventListener('click', () => $('help').close());
+player.addEventListener('change', updateTransport); player.addEventListener('tick', updateTransport); player.addEventListener('interrupted', () => toast('再生を一時停止しました。続けるには「再生」を押してください。'));
+document.addEventListener('visibilitychange', () => { if (document.hidden) player.pause(); }); window.addEventListener('pagehide', () => player.pause());
+document.addEventListener('keydown', e => { if (e.code === 'Space' && !/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement.tagName) && !$('help').open) { e.preventDefault(); $('play').click(); } if (e.key === 'Escape') showLibrary(false); });
+let offlineShellReady = false;
+function networkState() { $('networkState').textContent = navigator.onLine ? '端末内で再生' : 'オフライン'; $('networkState').classList.toggle('network-offline', !navigator.onLine); }
+window.addEventListener('online',networkState);window.addEventListener('offline',networkState);networkState();
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+function openStorage() {
+  $('standaloneHint').textContent = standalone() ? 'ホーム画面アプリで開いています。この画面で34曲を保存してください。' : 'iPadでは、ホーム画面に追加してから、そのアイコンで開き直して読み込んでください。PCでもこの画面から保存できます。';
+  $('storageDialog').showModal();
+}
+$('openStorage').addEventListener('click',openStorage);$('setupImport').addEventListener('click',openStorage);$('closeStorage').addEventListener('click',()=>$('storageDialog').close());
+$('chooseLibrary').addEventListener('click',()=>$('libraryFile').click());
+async function loadSavedLibrary() {
+  let info=await verifyStored();
+  songs=info?.songs||[];renderList();
+  $('setupPanel').hidden=!!info;document.querySelector('.practice').hidden=!info;document.querySelector('.score-section').hidden=!info;document.querySelector('.main-footer').hidden=!info;
+  if(info){$('storageState').textContent=offlineShellReady?`${songs.length}曲 保存済み · PCなしで使えます`:`${songs.length}曲 保存済み · アプリの保存を準備中`;const requested=Number(new URLSearchParams(location.search).get('song'));await selectSong(songs.find(s=>s.id===requested)||songs.find(s=>s.id===store.get('lastSong',1))||songs[0]);}
+  else{$('songTitle').textContent='わたしのピアノ';$('songMeta').textContent='PCなしで使える、あなただけの練習室。';$('songNumber').textContent='YOUR OFFLINE PIANO ROOM';$('storageState').textContent='曲はまだ保存されていません';}
+}
+const prepareShell=(async()=>{
+  try {
+    if(!('serviceWorker'in navigator)||!window.isSecureContext)throw new Error('オフライン保存にはHTTPSでアプリを開く必要があります。案内されたサイトのURLから開いてください。');
+    const existing = await navigator.serviceWorker.getRegistration('./');
+    if (!existing?.active || existing.active.scriptURL!==new URL('./sw.js',import.meta.url).href) await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
+    else existing.update().catch(()=>{});
+    await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),25000))]);
+    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v1');
+    for(const file of ['index.html','app.js','library.js','player.js','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリの保存データが不足しています。オンラインで開き直してください。');
+    offlineShellReady=true;const info=await metadata();if(info)$('storageState').textContent=`${info.songs.length}曲 保存済み · PCなしで使えます`;
+    $('offlineHint').textContent='アプリ本体の保存は完了しています。34曲の保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';
+  }catch(e){$('offlineHint').textContent=e.message;$('storageState').textContent='オフライン準備が未完了です';}
+})();
+$('libraryFile').addEventListener('change',async()=>{
+  const file=$('libraryFile').files[0];if(!file)return;
+  player.pause();$('chooseLibrary').disabled=true;$('closeStorage').disabled=true;$('importProgress').hidden=false;$('importStatus').textContent='ファイルを確認しています…';
+  try{
+    const info=await importLibrary(file,(n,total)=>{$('importProgress').max=total;$('importProgress').value=n;$('importStatus').textContent=`保存の準備 ${n} / ${total}`;});
+    await prepareShell;
+    let persistent=false;try{persistent=await navigator.storage?.persist?.()||false;}catch{}
+    await loadSavedLibrary();
+    $('importStatus').textContent=offlineShellReady?`${info.songs.length}曲・全${info.songs.reduce((a,s)=>a+s.pages,0)}ページを保存しました。PCを停止して使えます。`:'曲は保存しました。アプリのオフライン準備は未完了です。オンラインで開き直してください。';
+    if(!persistent)$('offlineHint').textContent='保存用ファイルを「ファイル」アプリに保管してください。サイトデータの削除や空き容量不足で保存が消えた場合に、読み込み直せます。';
+    toast(offlineShellReady?'34曲を保存しました。PCなしで使えます。':'曲を保存しました。オフライン準備を確認してください。');
+  }catch(e){$('importStatus').textContent=e.message;toast(e.message);}
+  finally{$('chooseLibrary').disabled=false;$('closeStorage').disabled=false;$('libraryFile').value='';}
+});
+try{await loadSavedLibrary();}catch(e){$('songTitle').textContent='保存状態を確認してください';$('storageState').textContent=e.message;toast(e.message);}

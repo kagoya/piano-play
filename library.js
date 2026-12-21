@@ -1,0 +1,82 @@
+// Scores never leave this device. IndexedDB stores blobs; no upload endpoint.
+const NAME = 'piano-library:' + new URL('./', import.meta.url).pathname + ':v1';
+let pendingDB;
+export function database() {
+  if (!pendingDB) pendingDB = new Promise((resolve, reject) => {
+    const r = indexedDB.open(NAME, 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore('assets', { keyPath: 'key' }); r.result.createObjectStore('meta'); };
+    r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); resolve(r.result); };
+    r.onerror = () => { pendingDB = undefined; reject(new Error('端末内の保存領域を開けません。通常のSafariまたはホーム画面のアプリでお試しください。')); };
+    r.onblocked = () => reject(new Error('別の画面で開いている練習室を閉じて、もう一度お試しください。'));
+  });
+  return pendingDB;
+}
+function read(store, key) { return database().then(db => new Promise((resolve, reject) => { const r = db.transaction(store).objectStore(store).get(key); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); })); }
+export const metadata = () => read('meta', 'library');
+export async function asset(key) { const value = await read('assets', key); if (!value?.blob) throw new Error('保存データが見つかりません。「曲を保存・更新」から読み込み直してください。'); return value.blob; }
+export async function jsonAsset(key) { return JSON.parse(await (await asset(key)).text()); }
+export function requiredAssets(songs) {
+  const result = new Map();
+  for (const s of songs) {
+    const prefix = String(s.id).padStart(2, '0') + '/';
+    result.set(prefix + 'notes.json', 'application/json'); result.set(prefix + 'score.pdf', 'application/pdf'); result.set(prefix + 'score.mscz', 'application/octet-stream');
+    for (let i = 1; i <= s.pages; i++) result.set(prefix + `page-${i}.webp`, 'image/webp');
+  }
+  return result;
+}
+export function validateManifest(input) {
+  if (input?.format !== 'piano-room-library' || input.version !== 1 || !Array.isArray(input.songs) || input.songs.length !== 34 || !Array.isArray(input.assets)) throw new Error('34曲の保存用ファイル（.pianolib）を選んでください。');
+  const ids = new Set(), songs = [];
+  for (const s of input.songs) {
+    if (!Number.isInteger(s.id) || s.id < 1 || s.id > 34 || ids.has(s.id) || typeof s.title !== 'string' || !s.title || s.title.length > 150 || !Number.isInteger(s.stars) || s.stars < 1 || s.stars > 5 || !Number.isInteger(s.pages) || s.pages < 1 || s.pages > 30 || !Number.isFinite(s.duration) || s.duration <= .5 || s.duration > 3600 || !Array.isArray(s.sourcePages) || s.sourcePages.length !== 2 || !s.sourcePages.every(n => Number.isInteger(n) && n >= 1 && n < 1000)) throw new Error('曲一覧の形式が正しくありません。保存用ファイルを取得し直してください。');
+    ids.add(s.id); songs.push({ id: s.id, title: s.title, stars: s.stars, pages: s.pages, duration: s.duration, sourcePages: s.sourcePages });
+  }
+  const required = requiredAssets(songs), found = new Set(); let total = 0;
+  if (input.assets.length !== required.size) throw new Error('譜面または再生データが不足しています。');
+  for (const entry of input.assets) {
+    if (!required.has(entry.key) || found.has(entry.key) || entry.mime !== required.get(entry.key) || !Number.isInteger(entry.size) || entry.size < 1 || entry.size > 10 * 1024 * 1024 || typeof entry.base64 !== 'string' || entry.base64.length !== 4 * Math.ceil(entry.size / 3)) throw new Error('保存データが破損しています。保存用ファイルを取得し直してください。');
+    found.add(entry.key); total += entry.size;
+  }
+  if (total > 60 * 1024 * 1024) throw new Error('保存データが大きすぎます。');
+  return { songs: songs.sort((a, b) => a.stars - b.stars || a.id - b.id), required, total };
+}
+function checkNotes(value, song) {
+  if (!Number.isFinite(value.duration) || Math.abs(value.duration - song.duration) > .01 || !Array.isArray(value.notes) || !value.notes.length || value.notes.length > 100000) throw new Error('再生データが正しくありません。');
+  let previous = -1;
+  for (const n of value.notes) {
+    if (!Array.isArray(n) || n.length !== 5 || !n.every(Number.isFinite) || n[0] < previous || n[0] < 0 || n[1] <= 0 || n[0] + n[1] > value.duration + .01 || !Number.isInteger(n[2]) || n[2] < 0 || n[2] > 127 || n[3] < 1 || n[3] > 127 || ![0, 1].includes(n[4])) throw new Error('音符の再生データが正しくありません。');
+    previous = n[0];
+  }
+}
+export async function importLibrary(file, onProgress = () => {}) {
+  if (!file || file.size > 85 * 1024 * 1024) throw new Error('正しい保存用ファイルを選んでください（85MBまで）。');
+  let input;
+  try { input = JSON.parse(await file.text()); } catch { throw new Error('ファイルを読み取れません。34曲の保存用ファイルを選んでください。'); }
+  const { songs, required, total } = validateManifest(input), records = [];
+  for (const entry of input.assets) {
+    let raw;
+    try { raw = Uint8Array.from(atob(entry.base64), c => c.charCodeAt(0)); } catch { throw new Error('保存データの読み取りに失敗しました。'); }
+    if (raw.length !== entry.size) throw new Error('保存データの長さが一致しません。');
+    if (entry.mime === 'application/json') checkNotes(JSON.parse(new TextDecoder().decode(raw)), songs.find(s => s.id === Number(entry.key.slice(0, 2))));
+    if (entry.mime === 'image/webp' && (new TextDecoder().decode(raw.slice(0, 4)) !== 'RIFF' || new TextDecoder().decode(raw.slice(8, 12)) !== 'WEBP')) throw new Error('譜面画像が破損しています。');
+    records.push({ key: entry.key, blob: new Blob([raw], { type: required.get(entry.key) }) });
+    onProgress(records.length, input.assets.length);
+    if (records.length % 6 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+  }
+  const info = { id: String(input.id || '').slice(0, 100), songs, savedAt: new Date().toISOString(), assetCount: records.length, bytes: total };
+  const db = await database();
+  // One atomic transaction preserves the previous library if quota/storage fails.
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(['assets', 'meta'], 'readwrite'), assets = tx.objectStore('assets');
+    tx.oncomplete = resolve; tx.onerror = () => reject(new Error('端末に保存できません。空き容量を確認してください。以前のデータは変更していません。')); tx.onabort = tx.onerror;
+    assets.clear(); for (const record of records) assets.put(record); tx.objectStore('meta').put(info, 'library');
+  });
+  return info;
+}
+export async function verifyStored() {
+  const info = await metadata(); if (!info) return null;
+  const db = await database();
+  const keys = await new Promise((resolve, reject) => { const r = db.transaction('assets').objectStore('assets').getAllKeys(); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
+  const required = requiredAssets(info.songs); if (keys.length !== required.size || keys.some(k => !required.has(k))) throw new Error('保存データが不足しています。34曲の保存用ファイルを読み込み直してください。');
+  return info;
+}
