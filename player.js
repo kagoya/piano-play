@@ -1,5 +1,6 @@
 // Recorded grand piano. Practice speed changes the musical clock, not pitch.
 import { PianoSamples } from './piano-samples.js';
+import { countInPlan } from './count-in.js';
 export const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 export function lowerBound(notes, value) {
   let lo = 0, hi = notes.length;
@@ -16,14 +17,45 @@ export class PianoPlayer extends EventTarget {
     super(); this.notes = []; this.duration = 0; this.rate = 1; this.mode = 'off'; this.a = 0; this.b = 0;
     this.playing = false; this.base = 0; this.anchor = 0; this.voices = new Set(); this.volume = .7; this.muted = [false, false]; this.generation = 0;
     this.samples = new PianoSamples();
+    this.countInBars=0;this.countPlan=null;this.measureTiming=[];this.measureVisits=[];
   }
   signal(type) { this.dispatchEvent(new Event(type)); }
-  load(data) {
-    this.pause(); this.notes = data.notes; this.duration = data.duration; this.base = 0; this.a = 0; this.b = this.duration; this.mode = 'off'; this.signal('change');
+  load(data,measureTiming=[]) {
+    this.pause(); this.notes = data.notes; this.duration = data.duration; this.base = 0; this.a = 0; this.b = this.duration; this.mode = 'off'; this.measureTiming=measureTiming;this.measureVisits=data.tracking?.measures||[];this.initialTempo=data.tempo||120;this.signal('change');
   }
   get end() { return this.mode === 'ab' ? this.b : this.duration; }
   get loopStart() { return this.mode === 'ab' ? this.a : this.mode === 'all' ? 0 : null; }
   get position() { return this.playing ? clockPosition(this.base, this.ctx.currentTime - this.anchor, this.rate, this.end, this.loopStart) : this.base; }
+  timingAt(position) {
+    let lo=0,hi=this.measureVisits.length;
+    while(lo<hi){const mid=(lo+hi)>>>1;if(this.measureVisits[mid].t<=position)lo=mid+1;else hi=mid;}
+    const measure=this.measureVisits[Math.max(0,lo-1)]?.measure||1;
+    return this.measureTiming[measure-1]||{beats:4,unit:4,bpm:this.initialTempo||120};
+  }
+  get countInState() {
+    const plan=this.countPlan;if(!this.playing||!plan||this.ctx.currentTime>=this.anchor)return null;
+    const index=clamp(Math.floor((this.ctx.currentTime-plan.start)/plan.beatSeconds),0,plan.totalBeats-1);
+    return {...plan,beat:index%plan.beats+1,bar:Math.floor(index/plan.beats)+1};
+  }
+  setCountIn(bars) {
+    const counting=!!this.countInState;this.countInBars=[1,2].includes(Number(bars))?Number(bars):0;
+    if(counting)this.reanchor(this.position);else this.signal('change');
+  }
+  armTimeline(withCountIn) {
+    const start=this.ctx.currentTime+.06,plan=withCountIn?countInPlan(this.countInBars,this.rate,this.timingAt(this.base)):null;
+    this.countPlan=plan?{...plan,start}:null;this.anchor=start+(plan?.duration||0);
+    if(plan)for(let i=0;i<plan.totalBeats;i++)this.countClick(start+i*plan.beatSeconds,i%plan.beats===0);
+    this.prepareCycle(this.base,this.anchor);this.schedule();
+  }
+  countClick(when,accent) {
+    if(!this.clickBuffers){this.clickBuffers=[false,true].map(strong=>{
+      const buffer=this.ctx.createBuffer(1,Math.ceil(this.ctx.sampleRate*.045),this.ctx.sampleRate),data=buffer.getChannelData(0);
+      for(let i=0;i<data.length;i++){const t=i/this.ctx.sampleRate;data[i]=Math.sin(2*Math.PI*(strong?1500:1050)*t)*Math.exp(-t*130)*(strong?.65:.42)*Math.min(1,t/.001);}
+      return buffer;
+    });}
+    const source=this.ctx.createBufferSource();source.buffer=this.clickBuffers[accent?1:0];source.connect(this.master);
+    const voice={source};this.voices.add(voice);source.onended=()=>{this.voices.delete(voice);source.disconnect();};source.start(when);
+  }
   ensureAudio() {
     if (this.ctx) return;
     const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
@@ -45,10 +77,10 @@ export class PianoPlayer extends EventTarget {
     await this.samples.prepare(this.ctx, this.notes);
     if (gen !== this.generation) return;
     await this.ctx.resume();
+    if (gen !== this.generation) return;
     if (this.ctx.state !== 'running') throw new Error('音声を開始できませんでした。もう一度「再生」を押してください。');
     if (this.base >= this.end - .01 || (this.mode === 'ab' && this.base < this.a)) this.base = this.loopStart ?? 0;
-    this.playing = true; this.anchor = this.ctx.currentTime + .04;
-    this.prepareCycle(this.base, this.anchor); this.schedule();
+    this.playing = true; this.armTimeline(true);
     this.timer = setInterval(() => this.schedule(), 25);
     const frame = () => {
       if (!this.playing) return;
@@ -100,17 +132,18 @@ export class PianoPlayer extends EventTarget {
   }
   stopVoices() {
     for (const v of this.voices) {
-      try { v.source.stop(); v.gain.disconnect(); } catch {}
+      try { v.source.stop(); v.gain?.disconnect(); } catch {}
     }
     this.voices.clear();
   }
   pause() {
     if (this.playing) this.base = this.position;
-    this.playing = false; this.generation++; clearInterval(this.timer); cancelAnimationFrame(this.raf); this.stopVoices(); this.signal('change');
+    this.playing = false; this.countPlan=null;this.generation++; clearInterval(this.timer); cancelAnimationFrame(this.raf); this.stopVoices(); this.signal('change');
   }
   reanchor(position) {
+    const counting=!!this.countInState;
     this.base = clamp(position, 0, this.duration);
-    if (this.playing) { this.stopVoices(); this.anchor = this.ctx.currentTime + .025; this.prepareCycle(this.base, this.anchor); this.schedule(); }
+    if (this.playing) { this.stopVoices(); this.armTimeline(counting); }
     this.signal('change');
   }
   seek(position) {

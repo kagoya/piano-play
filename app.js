@@ -1,6 +1,7 @@
 import { metadata, asset, jsonAsset, importLibrary, verifyStored } from './library.js';
 import { PianoPlayer, clamp } from './player.js';
 import { ScoreFollower } from './follow.js';
+import { readMeasureTiming } from './count-in.js';
 const $ = id => document.getElementById(id), player = new PianoPlayer();
 const store = { get(k, fallback) { try { return JSON.parse(localStorage.getItem('piano.' + k)) ?? fallback; } catch { return fallback; } }, set(k, v) { try { localStorage.setItem('piano.' + k, JSON.stringify(v)); } catch {} } };
 const follower = new ScoreFollower($('score'), $('measurePosition'), $('trackingNotice'), $('followScore'));
@@ -14,6 +15,9 @@ $('followScore').addEventListener('click', () => {
   follower.update(player.position, player.playing, followScore, followScore);
 });
 let songs = [], selected = null, starFilter = 0, onlyFavorites = false, favorites = new Set(store.get('favorites', [])), zoom = 1, requestId = 0, ready = false, toastTimer;
+$('countIn').value=String(store.get('countIn',0));if($('countIn').selectedIndex<0)$('countIn').value='0';
+player.setCountIn(Number($('countIn').value));
+$('countIn').addEventListener('change',()=>{player.setCountIn(Number($('countIn').value));store.set('countIn',Number($('countIn').value));});
 const time = value => { const s = Math.max(0, Math.floor(value || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 function toast(message) { $('toast').textContent = message; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 4000); }
 async function getJSON(path) {
@@ -56,6 +60,10 @@ async function selectSong(song) {
     const [data, pdf, mscz, ...pages] = await Promise.all([jsonAsset(prefix + 'notes.json'), asset(prefix + 'score.pdf'), asset(prefix + 'score.mscz'), ...Array.from({length:song.pages},(_,i)=>asset(prefix + `page-${i+1}.webp`))]);
     if (id !== requestId) return;
     if (!Array.isArray(data.notes) || !data.notes.length || !Number.isFinite(data.duration) || data.duration <= .5) throw new Error('再生データが正しくありません。');
+    let measureTiming=[];
+    try{measureTiming=await readMeasureTiming(mscz,data.tempo);}catch(e){toast('拍子を読み取れないため、この曲のカウントインは使えません。');}
+    if(id!==requestId)return;
+    $('countIn').disabled=!measureTiming.length;
     revokeURLs(); $('pdfLink').href = blobURL(pdf); $('msczLink').href = blobURL(mscz); $('msczLink').download = song.title + '.mscz';
     $('pageCount').textContent = `全${song.pages}ページ`; $('pageSelect').replaceChildren(); $('score').replaceChildren();
     for (let index=0;index<pages.length;index++) {
@@ -67,16 +75,25 @@ async function selectSong(song) {
       const caption=document.createElement('div');caption.className='page-caption';caption.textContent=`${String(song.id).padStart(2,'0')} · ${song.title}　/　${p}`;page.append(paper,caption);$('score').append(page);
     }
     follower.load(data.tracking,data.duration,song.pages);
-    player.load(data); player.setRate(Number($('speed').value)); ready=true; $('play').disabled=false; $('status').textContent='再生できます'; updateTransport();
+    player.load(data,measureTiming);player.setCountIn(measureTiming.length?Number($('countIn').value):0); player.setRate(Number($('speed').value)); ready=true; $('play').disabled=false; $('status').textContent='再生できます'; updateTransport();
   } catch(e) { if(id===requestId){$('status').textContent='読み込み失敗';toast(e.message);} }
 }
 function updateTransport() {
   const pos = player.position; $('currentTime').textContent = time(pos); $('progress').max = player.duration || 100; $('progress').value = pos; $('progress').setAttribute('aria-valuetext', time(pos));
-  if (ready) follower.update(pos, player.playing, followScore);
-  $('followingPlayer').hidden = !player.playing || !follower.measures.length;
-  $('followNow').textContent = `${$('measurePosition').textContent} · ${time(pos)}`;
+  const counting=player.countInState,timing=player.timingAt(pos);
+  if (ready) follower.update(pos, player.playing&&!counting, followScore);
+  $('countInPanel').hidden=!counting;
+  if(counting){
+    $('countInBeat').textContent=String(counting.beat);
+    $('countInBar').textContent=`${counting.bar} / ${counting.bars} 小節 · ${counting.beats}/${counting.unit}拍子`;
+    if($('countInDots').children.length!==counting.beats){$('countInDots').replaceChildren(...Array.from({length:counting.beats},()=>document.createElement('span')));}
+    Array.from($('countInDots').children).forEach((dot,i)=>dot.classList.toggle('active',i===counting.beat-1));
+  }
+  $('countInHint').textContent=`${timing.beats}/${timing.unit}拍子 · ♩=${Math.round(timing.bpm*player.rate)}`;
+  $('followingPlayer').hidden = !player.playing || (!follower.measures.length&&!counting);
+  $('followNow').textContent = counting?`カウント ${counting.bar}/${counting.bars}小節 · ${counting.beat}/${counting.beats}拍`:`${$('measurePosition').textContent} · ${time(pos)}`;
   $('playLabel').textContent = player.playing ? '一時停止' : '再生'; $('playIcon').textContent = player.playing ? 'Ⅱ' : '▶'; $('play').setAttribute('aria-label', player.playing ? '一時停止' : '再生');
-  if (ready) $('status').textContent = player.playing ? '再生中' : pos >= player.duration && player.duration ? '再生終了' : '再生できます';
+  if (ready) $('status').textContent = counting?`カウントイン ${counting.beat} / ${counting.beats}拍`:player.playing ? '再生中' : pos >= player.duration && player.duration ? '再生終了' : '再生できます';
   $('aTime').textContent = time(player.a); $('bTime').textContent = time(player.b);
   const range = $('loopRange'); range.hidden = player.mode !== 'ab'; range.style.left = `${player.duration ? player.a / player.duration * 100 : 0}%`; range.style.width = `${player.duration ? (player.b - player.a) / player.duration * 100 : 0}%`;
 }
@@ -134,8 +151,8 @@ const prepareShell=(async()=>{
     if (!existing?.active || existing.active.scriptURL!==new URL('./sw.js',import.meta.url).href) await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
     else existing.update().catch(()=>{});
     await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),25000))]);
-    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v4');
-    for(const file of ['index.html','app.js','library.js','player.js','piano-samples.js','piano.bank','follow.js','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリとピアノ音源の保存データが不足しています。オンラインで開き直してください。');
+    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v5');
+    for(const file of ['index.html','app.js','library.js','player.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリとピアノ音源の保存データが不足しています。オンラインで開き直してください。');
     offlineShellReady=true;const info=await metadata();if(info)$('storageState').textContent=`${info.songs.length}曲 保存済み · PCなしで使えます`;
     $('offlineHint').textContent='アプリ本体の保存は完了しています。34曲の保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';
   }catch(e){$('offlineHint').textContent=e.message;$('storageState').textContent='オフライン準備が未完了です';}
