@@ -32,9 +32,17 @@ export function cursorAt(m, time) {
   return Math.max(m.x,Math.min(m.x+m.w,a[1]+Math.max(0,b[1]-a[1])*fraction));
 }
 
+export function scorePageCrops(measures) {
+  const pages=new Map();
+  for(const m of measures){const old=pages.get(m.page)||{top:1,bottom:0};old.top=Math.min(old.top,m.y);old.bottom=Math.max(old.bottom,m.y+m.h);pages.set(m.page,old);}
+  const first=Math.min(...pages.keys());
+  for(const [page,crop] of pages){crop.top=page===first?0:Math.max(0,crop.top-.065);crop.bottom=Math.min(1,crop.bottom+.065);crop.span=crop.bottom-crop.top;}
+  return pages;
+}
+
 export class ScoreFollower {
   constructor(root, label, notice, button) {
-    Object.assign(this,{root,label,notice,button,measures:[],overlays:new Map(),index:-1,wasPlaying:false});
+    Object.assign(this,{root,label,notice,button,measures:[],overlays:new Map(),crops:new Map(),continuous:false,index:-1,wasPlaying:false});
   }
   clear() {
     for (const {box,cursor} of this.overlays.values()) { box.remove();cursor.remove(); }
@@ -54,21 +62,38 @@ export class ScoreFollower {
     }
     this.update(0,false,false);
   }
+  setContinuous(on) {
+    this.continuous=on;this.crops=scorePageCrops(this.measures);this.index=-1;
+    for(const paper of this.root.querySelectorAll('.score-paper')){
+      const page=Number(paper.parentElement.id.replace('page-','')),crop=this.crops.get(page)||{top:0,span:1};
+      const image=paper.querySelector('img');
+      const width=image.naturalWidth||Number(image.getAttribute('width')),height=image.naturalHeight||Number(image.getAttribute('height'));
+      paper.style.setProperty('--crop-aspect',`${width} / ${height*crop.span}`);
+      paper.style.setProperty('--crop-shift',`${-crop.top/crop.span*100}%`);
+      paper.style.setProperty('--header-top',`${(.025-crop.top)/crop.span*100}%`);
+      paper.style.setProperty('--header-height',`${.021/crop.span*100}%`);
+      if(!paper.querySelector('.score-header-mask'))for(const side of ['left','right']){
+        const mask=document.createElement('span');mask.className=`score-header-mask score-header-${side}`;mask.setAttribute('aria-hidden','true');paper.append(mask);
+      }
+      for(const mask of paper.querySelectorAll('.score-header-mask'))mask.hidden=page===1;
+    }
+  }
   update(time,playing,follow,force=false) {
     if(!this.measures.length)return;
     const i=visitAt(this.measures,time),m=this.measures[i],changed=i!==this.index;
     const {box,cursor}=this.overlays.get(m.page);
     if(changed) {
+      const crop=this.continuous?this.crops.get(m.page):null,top=crop?(m.y-crop.top)/crop.span:m.y,height=crop?m.h/crop.span:m.h;
       for(const overlay of this.overlays.values()){overlay.box.hidden=true;overlay.cursor.hidden=true;}
-      Object.assign(box.style,{left:`${m.x*100}%`,top:`${m.y*100}%`,width:`${m.w*100}%`,height:`${m.h*100}%`});
-      Object.assign(cursor.style,{top:`${m.y*100}%`,height:`${m.h*100}%`});
+      Object.assign(box.style,{left:`${m.x*100}%`,top:`${top*100}%`,width:`${m.w*100}%`,height:`${height*100}%`});
+      Object.assign(cursor.style,{top:`${top*100}%`,height:`${height*100}%`});
       box.dataset.measure=String(m.measure);this.label.textContent=`第${m.measure}小節 · ${m.page}ページ`;
       this.index=i;
     }
     box.hidden=false;cursor.hidden=false;cursor.style.left=`${cursorAt(m,time)*100}%`;
     if(follow && ((playing && (changed || !this.wasPlaying)) || force)) {
       const rect=box.getBoundingClientRect(),toolbar=document.querySelector('.score-toolbar');
-      const toolbarHeight=toolbar?.getBoundingClientRect().height||60,top=toolbarHeight+24;
+      const toolbarHeight=toolbar?.getBoundingClientRect().height||0,top=toolbarHeight+24;
       if(rect.top<top || rect.bottom>window.innerHeight-24) window.scrollTo({top:window.scrollY+rect.top-top,behavior:'auto'});
       document.getElementById('pageSelect').value=String(m.page);
     }

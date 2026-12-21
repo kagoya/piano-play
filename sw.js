@@ -1,7 +1,7 @@
 const SCOPE = new URL('./', self.location.href).pathname;
 const PREFIX = `piano-offline:${SCOPE}:`;
-const CACHE = PREFIX + 'v5';
-const FILES = ['index.html', 'app.js', 'library.js', 'player.js', 'count-in.js', 'pako-inflate.js', 'PAKO_LICENSE.txt', 'piano-samples.js', 'piano.bank', 'follow.js', 'style.css', 'icon.svg', 'icon-192.png', 'icon-512.png', 'manifest.webmanifest', 'THIRD_PARTY_NOTICES.md'];
+const CACHE = PREFIX + 'v7';
+const FILES = ['index.html', 'app.js', 'library.js', 'player.js', 'count-in.js', 'pako-inflate.js', 'PAKO_LICENSE.txt', 'piano-samples.js', 'piano.bank', 'follow.js', 'score-mode.js', 'style.css', 'icon.svg', 'icon-192.png', 'icon-512.png', 'manifest.webmanifest', 'THIRD_PARTY_NOTICES.md'];
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);

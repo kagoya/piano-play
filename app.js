@@ -2,10 +2,12 @@ import { metadata, asset, jsonAsset, importLibrary, verifyStored } from './libra
 import { PianoPlayer, clamp } from './player.js';
 import { ScoreFollower } from './follow.js';
 import { readMeasureTiming } from './count-in.js';
+import { ScoreOnlyMode } from './score-mode.js';
 const $ = id => document.getElementById(id), player = new PianoPlayer();
 const store = { get(k, fallback) { try { return JSON.parse(localStorage.getItem('piano.' + k)) ?? fallback; } catch { return fallback; } }, set(k, v) { try { localStorage.setItem('piano.' + k, JSON.stringify(v)); } catch {} } };
 const follower = new ScoreFollower($('score'), $('measurePosition'), $('trackingNotice'), $('followScore'));
 let followScore = store.get('followScore', true);
+const scoreMode=new ScoreOnlyMode({root:$('score'),player,follower,onEnter:()=>showLibrary(false),onLayoutChange:()=>follower.update(player.position,player.playing&&!player.countInState,followScore,followScore)});
 $('followScore').setAttribute('aria-pressed', String(followScore));
 $('followScore').textContent = `自動追従 ${followScore ? 'ON' : 'OFF'}`;
 $('followScore').addEventListener('click', () => {
@@ -82,6 +84,7 @@ function updateTransport() {
   const pos = player.position; $('currentTime').textContent = time(pos); $('progress').max = player.duration || 100; $('progress').value = pos; $('progress').setAttribute('aria-valuetext', time(pos));
   const counting=player.countInState,timing=player.timingAt(pos);
   if (ready) follower.update(pos, player.playing&&!counting, followScore);
+  scoreMode.sync();$('scoreOnlyStart').disabled=!ready;$('scoreOnly').disabled=!ready;
   $('countInPanel').hidden=!counting;
   if(counting){
     $('countInBeat').textContent=String(counting.beat);
@@ -151,8 +154,8 @@ const prepareShell=(async()=>{
     if (!existing?.active || existing.active.scriptURL!==new URL('./sw.js',import.meta.url).href) await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
     else existing.update().catch(()=>{});
     await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),25000))]);
-    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v5');
-    for(const file of ['index.html','app.js','library.js','player.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリとピアノ音源の保存データが不足しています。オンラインで開き直してください。');
+    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v7');
+    for(const file of ['index.html','app.js','library.js','player.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリとピアノ音源の保存データが不足しています。オンラインで開き直してください。');
     offlineShellReady=true;const info=await metadata();if(info)$('storageState').textContent=`${info.songs.length}曲 保存済み · PCなしで使えます`;
     $('offlineHint').textContent='アプリ本体の保存は完了しています。34曲の保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';
   }catch(e){$('offlineHint').textContent=e.message;$('storageState').textContent='オフライン準備が未完了です';}
