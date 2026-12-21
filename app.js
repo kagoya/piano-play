@@ -1,7 +1,18 @@
 import { metadata, asset, jsonAsset, importLibrary, verifyStored } from './library.js';
 import { PianoPlayer, clamp } from './player.js';
+import { ScoreFollower } from './follow.js';
 const $ = id => document.getElementById(id), player = new PianoPlayer();
 const store = { get(k, fallback) { try { return JSON.parse(localStorage.getItem('piano.' + k)) ?? fallback; } catch { return fallback; } }, set(k, v) { try { localStorage.setItem('piano.' + k, JSON.stringify(v)); } catch {} } };
+const follower = new ScoreFollower($('score'), $('measurePosition'), $('trackingNotice'), $('followScore'));
+let followScore = store.get('followScore', true);
+$('followScore').setAttribute('aria-pressed', String(followScore));
+$('followScore').textContent = `自動追従 ${followScore ? 'ON' : 'OFF'}`;
+$('followScore').addEventListener('click', () => {
+  followScore = !followScore; store.set('followScore', followScore);
+  $('followScore').setAttribute('aria-pressed', String(followScore));
+  $('followScore').textContent = `自動追従 ${followScore ? 'ON' : 'OFF'}`;
+  follower.update(player.position, player.playing, followScore, followScore);
+});
 let songs = [], selected = null, starFilter = 0, onlyFavorites = false, favorites = new Set(store.get('favorites', [])), zoom = 1, requestId = 0, ready = false, toastTimer;
 const time = value => { const s = Math.max(0, Math.floor(value || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 function toast(message) { $('toast').textContent = message; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 4000); }
@@ -35,7 +46,7 @@ function renderList() {
 function showLibrary(open) { $('library').classList.toggle('open', open); $('backdrop').hidden = !open; $('openLibrary').setAttribute('aria-expanded', String(open)); if (open) $('search').focus(); }
 function updateFavorite() { const on = selected && favorites.has(selected.id); $('favoriteButton').textContent = on ? '♥' : '♡'; $('favoriteButton').setAttribute('aria-pressed', String(!!on)); $('favoriteButton').setAttribute('aria-label', on ? 'お気に入りから削除' : 'お気に入りに追加'); }
 async function selectSong(song) {
-  const id = ++requestId; player.pause(); ready = false; selected = song; store.set('lastSong', song.id); showLibrary(false); renderList(); updateFavorite();
+  const id = ++requestId; player.pause(); ready = false; follower.clear(); selected = song; store.set('lastSong', song.id); showLibrary(false); renderList(); updateFavorite();
   $('play').disabled = true; $('status').textContent = '読み込み中'; $('songTitle').textContent = song.title; $('songNumber').textContent = `NO. ${String(song.id).padStart(2, '0')} / MY PIANO COLLECTION`;
   $('songMeta').textContent = `難易度 ${'★'.repeat(song.stars)}　·　${song.pages}ページ　·　原本 p.${song.sourcePages.join('–')}`;
   document.title = `${song.title} — わたしのピアノ`; $('duration').textContent = time(song.duration); $('currentTime').textContent = '0:00'; $('progress').value = 0;
@@ -52,13 +63,18 @@ async function selectSong(song) {
       const page=document.createElement('div');page.className='score-page';page.id=`page-${p}`;
       const img=document.createElement('img');img.src=blobURL(pages[index]);img.alt=`${song.title} 楽譜 ${p}ページ`;img.loading=p===1?'eager':'lazy';img.decoding='async';img.width=1839;img.height=2600;
       img.addEventListener('error',()=>{if(selected?.id===song.id)toast('譜面を表示できません。保存用ファイルから復元してください。');});
-      const caption=document.createElement('div');caption.className='page-caption';caption.textContent=`${String(song.id).padStart(2,'0')} · ${song.title}　/　${p}`;page.append(img,caption);$('score').append(page);
+      const paper=document.createElement('div');paper.className='score-paper';paper.append(img);
+      const caption=document.createElement('div');caption.className='page-caption';caption.textContent=`${String(song.id).padStart(2,'0')} · ${song.title}　/　${p}`;page.append(paper,caption);$('score').append(page);
     }
+    follower.load(data.tracking,data.duration,song.pages);
     player.load(data); player.setRate(Number($('speed').value)); ready=true; $('play').disabled=false; $('status').textContent='再生できます'; updateTransport();
   } catch(e) { if(id===requestId){$('status').textContent='読み込み失敗';toast(e.message);} }
 }
 function updateTransport() {
   const pos = player.position; $('currentTime').textContent = time(pos); $('progress').max = player.duration || 100; $('progress').value = pos; $('progress').setAttribute('aria-valuetext', time(pos));
+  if (ready) follower.update(pos, player.playing, followScore);
+  $('followingPlayer').hidden = !player.playing || !follower.measures.length;
+  $('followNow').textContent = `${$('measurePosition').textContent} · ${time(pos)}`;
   $('playLabel').textContent = player.playing ? '一時停止' : '再生'; $('playIcon').textContent = player.playing ? 'Ⅱ' : '▶'; $('play').setAttribute('aria-label', player.playing ? '一時停止' : '再生');
   if (ready) $('status').textContent = player.playing ? '再生中' : pos >= player.duration && player.duration ? '再生終了' : '再生できます';
   $('aTime').textContent = time(player.a); $('bTime').textContent = time(player.b);
@@ -70,6 +86,7 @@ $('favoritesOnly').addEventListener('click', () => { onlyFavorites = !onlyFavori
 $('favoriteButton').addEventListener('click', () => { if (!selected) return; if (favorites.has(selected.id)) favorites.delete(selected.id); else favorites.add(selected.id); store.set('favorites', [...favorites]); updateFavorite(); renderList(); });
 $('openLibrary').addEventListener('click', () => showLibrary(true)); $('closeLibrary').addEventListener('click', () => showLibrary(false)); $('backdrop').addEventListener('click', () => showLibrary(false));
 $('play').addEventListener('click', async () => { if (!ready) return; if (player.playing) player.pause(); else { $('play').disabled = true; try { await player.play(); } catch (e) { toast(e.message); } finally { $('play').disabled = !ready; } } });
+$('pauseFollowing').addEventListener('click', () => player.pause());
 $('restart').addEventListener('click', () => player.seek(player.mode === 'ab' ? player.a : 0));
 $('progress').addEventListener('input', () => { if (ready) player.seek(Number($('progress').value)); });
 function setSpeed() { player.setRate(Number($('speed').value)); store.set('speed', Number($('speed').value)); }
@@ -116,8 +133,8 @@ const prepareShell=(async()=>{
     if (!existing?.active || existing.active.scriptURL!==new URL('./sw.js',import.meta.url).href) await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
     else existing.update().catch(()=>{});
     await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),25000))]);
-    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v1');
-    for(const file of ['index.html','app.js','library.js','player.js','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリの保存データが不足しています。オンラインで開き直してください。');
+    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v3');
+    for(const file of ['index.html','app.js','library.js','player.js','follow.js','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリの保存データが不足しています。オンラインで開き直してください。');
     offlineShellReady=true;const info=await metadata();if(info)$('storageState').textContent=`${info.songs.length}曲 保存済み · PCなしで使えます`;
     $('offlineHint').textContent='アプリ本体の保存は完了しています。34曲の保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';
   }catch(e){$('offlineHint').textContent=e.message;$('storageState').textContent='オフライン準備が未完了です';}

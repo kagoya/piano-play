@@ -1,4 +1,5 @@
 // Scores never leave this device. IndexedDB stores blobs; no upload endpoint.
+import { validateTracking } from './follow.js';
 const NAME = 'piano-library:' + new URL('./', import.meta.url).pathname + ':v1';
 let pendingDB;
 export function database() {
@@ -41,6 +42,7 @@ export function validateManifest(input) {
   return { songs: songs.sort((a, b) => a.stars - b.stars || a.id - b.id), required, total };
 }
 function checkNotes(value, song) {
+  validateTracking(value.tracking, value.duration, song.pages);
   if (!Number.isFinite(value.duration) || Math.abs(value.duration - song.duration) > .01 || !Array.isArray(value.notes) || !value.notes.length || value.notes.length > 100000) throw new Error('再生データが正しくありません。');
   let previous = -1;
   for (const n of value.notes) {
