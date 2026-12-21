@@ -36,6 +36,7 @@ function blobURL(blob) { const url = URL.createObjectURL(blob); objectURLs.push(
 function renderList() {
   const query = $('search').value.trim().normalize('NFKC').toLocaleLowerCase('ja');
   const filtered = songs.filter(s => (!starFilter || s.stars === starFilter) && (!onlyFavorites || favorites.has(s.id)) && s.title.normalize('NFKC').toLocaleLowerCase('ja').includes(query));
+  $('savedSongCount').textContent = songs.length+' SCORES';
   $('songCount').textContent = `${filtered.length}曲 / 全${songs.length}曲`; $('songList').replaceChildren();
   for (const song of filtered) {
     const b = document.createElement('button'); b.className = 'song-item' + (selected?.id === song.id ? ' active' : ''); b.setAttribute('aria-current', selected?.id === song.id ? 'true' : 'false');
@@ -56,6 +57,7 @@ function updateFavorite() { const on = selected && favorites.has(selected.id); $
 async function selectSong(song) {
   const id = ++requestId; player.pause(); ready = false; annotations.clear(); follower.clear(); selected = song; store.set('lastSong', song.id); showLibrary(false); renderList(); updateFavorite();
   $('play').disabled = true; $('status').textContent = '読み込み中'; $('songTitle').textContent = song.title; $('songNumber').textContent = `NO. ${String(song.id).padStart(2, '0')} / MY PIANO COLLECTION`;
+  $('reviewNotice').hidden=song.reviewStatus!=='pending';
   $('songMeta').textContent = `難易度 ${'★'.repeat(song.stars)}　·　${song.pages}ページ　·　原本 p.${song.sourcePages.join('–')}`;
   document.title = `${song.title} — わたしのピアノ`; $('duration').textContent = time(song.duration); $('currentTime').textContent = '0:00'; $('progress').value = 0;
   $('repeat').value = 'off'; $('practiceHint').textContent = '速度を変えても、音程はそのまま。';
@@ -146,7 +148,7 @@ function networkState() { $('networkState').textContent = navigator.onLine ? '�
 window.addEventListener('online',networkState);window.addEventListener('offline',networkState);networkState();
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 function openStorage() {
-  $('standaloneHint').textContent = standalone() ? 'ホーム画面アプリで開いています。この画面で34曲を保存してください。' : 'iPadでは、ホーム画面に追加してから、そのアイコンで開き直して読み込んでください。PCでもこの画面から保存できます。';
+  $('standaloneHint').textContent = standalone() ? 'ホーム画面アプリで開いています。この画面で曲を保存してください。' : 'iPadでは、ホーム画面に追加してから、そのアイコンで開き直して読み込んでください。PCでもこの画面から保存できます。';
   $('storageDialog').showModal();
 }
 $('openStorage').addEventListener('click',openStorage);$('setupImport').addEventListener('click',openStorage);$('closeStorage').addEventListener('click',()=>$('storageDialog').close());
@@ -165,10 +167,10 @@ const prepareShell=(async()=>{
     if (!existing?.active || existing.active.scriptURL!==new URL('./sw.js',import.meta.url).href) await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
     else existing.update().catch(()=>{});
     await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),25000))]);
-    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v9');
+    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v10');
     for(const file of ['index.html','app.js','library.js','player.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','annotations.js','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリとピアノ音源の保存データが不足しています。オンラインで開き直してください。');
     offlineShellReady=true;const info=await metadata();if(info)$('storageState').textContent=`${info.songs.length}曲 保存済み · PCなしで使えます`;
-    $('offlineHint').textContent='アプリ本体の保存は完了しています。34曲の保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';
+    $('offlineHint').textContent='アプリ本体の保存は完了しています。保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';
   }catch(e){$('offlineHint').textContent=e.message;$('storageState').textContent='オフライン準備が未完了です';}
 })();
 $('libraryFile').addEventListener('change',async()=>{
@@ -181,7 +183,7 @@ $('libraryFile').addEventListener('change',async()=>{
     await loadSavedLibrary();
     $('importStatus').textContent=offlineShellReady?`${info.songs.length}曲・全${info.songs.reduce((a,s)=>a+s.pages,0)}ページを保存しました。PCを停止して使えます。`:'曲は保存しました。アプリのオフライン準備は未完了です。オンラインで開き直してください。';
     if(!persistent)$('offlineHint').textContent='保存用ファイルを「ファイル」アプリに保管してください。サイトデータの削除や空き容量不足で保存が消えた場合に、読み込み直せます。';
-    toast(offlineShellReady?'34曲を保存しました。PCなしで使えます。':'曲を保存しました。オフライン準備を確認してください。');
+    toast(offlineShellReady?`${info.songs.length}曲を保存しました。PCなしで使えます。`:'曲を保存しました。オフライン準備を確認してください。');
   }catch(e){$('importStatus').textContent=e.message;toast(e.message);}
   finally{$('chooseLibrary').disabled=false;$('closeStorage').disabled=false;$('libraryFile').value='';}
 });
