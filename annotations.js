@@ -16,16 +16,27 @@ export function parseLayer(raw) {
   }
   return root;
 }
-export function annotationSVG(root,fingers,solfege){
+export const annotationColors={'#000000':'黒','#b3261e':'赤','#1456b8':'青','#176b3a':'緑','#783bb0':'紫','#a04b00':'オレンジ'};
+function validColor(value){return Object.hasOwn(annotationColors,value)?value:'#000000';}
+export function annotationSVG(root,fingers,solfege,fingerColor='#000000',solfegeColor='#000000'){
   const copy=root.cloneNode(true);
   if(!fingers)copy.querySelectorAll('.Fingering').forEach(el=>el.remove());
   if(!solfege)copy.querySelectorAll('.Solfege').forEach(el=>el.remove());
+  for(const [selector,color]of [['.Fingering',validColor(fingerColor)],['.Solfege',validColor(solfegeColor)]])for(const el of copy.querySelectorAll(selector)){
+    el.setAttribute('fill',color);
+    if(el.hasAttribute('stroke')&&el.getAttribute('stroke')!=='none')el.setAttribute('stroke',color);
+  }
   return new XMLSerializer().serializeToString(copy);
 }
 export class AnnotationView {
-  constructor({buttons,read,save,makeURL,onError}){
-    Object.assign(this,{buttons,save,makeURL,onError,pages:[],generation:0,revision:0,available:false});
+  constructor({buttons,colors={fingers:[],solfege:[]},read,save,makeURL,onError}){
+    Object.assign(this,{buttons,colors,save,makeURL,onError,pages:[],generation:0,revision:0,available:false});
     this.fingers=read('showFingers',true)!==false;this.solfege=read('showSolfege',true)!==false;
+    this.fingerColor=validColor(read('fingerColor','#000000'));this.solfegeColor=validColor(read('solfegeColor','#000000'));
+    for(const kind of ['fingers','solfege'])for(const input of colors[kind]){
+      input.replaceChildren(...Object.entries(annotationColors).map(([value,name])=>{const option=document.createElement('option');option.value=value;option.textContent=name;return option;}));
+      input.addEventListener('change',()=>{const key=kind==='fingers'?'fingerColor':'solfegeColor';this[key]=validColor(input.value);save(key,this[key]);this.sync();this.apply().catch(onError);});
+    }
     for(const kind of ['fingers','solfege'])for(const button of buttons[kind])button.addEventListener('click',()=>{
       this[kind]=!this[kind];save(kind==='fingers'?'showFingers':'showSolfege',this[kind]);this.sync();this.apply().catch(onError);
     });
@@ -35,7 +46,9 @@ export class AnnotationView {
   sync(){for(const kind of ['fingers','solfege'])for(const b of this.buttons[kind]){
     b.disabled=!this.available;b.setAttribute('aria-pressed',String(this[kind]));
     b.textContent=`${kind==='fingers'?'指番号':'ドレミ'} ${this[kind]?'ON':'OFF'}`;
-  }}
+  }
+    for(const kind of ['fingers','solfege'])for(const input of this.colors[kind]){input.disabled=!this.available;input.value=this[kind==='fingers'?'fingerColor':'solfegeColor'];}
+  }
   async load(images,blobs){
     const generation=this.generation;
     const pages=await Promise.all(blobs.map(async(blob,i)=>({image:images[i],root:parseLayer(inflateRaw(new Uint8Array(await blob.arrayBuffer()))),urls:new Map()})));
@@ -44,13 +57,14 @@ export class AnnotationView {
   }
   async apply(){
     if(!this.available)return;
-    const generation=this.generation,revision=++this.revision,fingers=this.fingers,solfege=this.solfege,key=`${fingers}/${solfege}`;
+    const generation=this.generation,revision=++this.revision,fingers=this.fingers,solfege=this.solfege,fingerColor=this.fingerColor,solfegeColor=this.solfegeColor,key=`${fingers}/${solfege}/${fingerColor}/${solfegeColor}`;
     const swaps=await Promise.all(this.pages.map(async page=>{
       let url=page.urls.get(key);
-      if(!url){url=this.makeURL(new Blob([annotationSVG(page.root,fingers,solfege)],{type:'image/svg+xml'}));page.urls.set(key,url);}
+      if(!url){url=this.makeURL(new Blob([annotationSVG(page.root,fingers,solfege,fingerColor,solfegeColor)],{type:'image/svg+xml'}));page.urls.set(key,url);}
       const preview=new Image();preview.src=url;await preview.decode();return [page.image,url];
     }));
     if(generation!==this.generation||revision!==this.revision)return;
     for(const [image,url]of swaps)image.src=url;
+    for(const page of this.pages)for(const [old,url]of page.urls){if(page.urls.size<=8)break;if(old!==key){page.urls.delete(old);URL.revokeObjectURL(url);}}
   }
 }

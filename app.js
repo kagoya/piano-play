@@ -29,7 +29,7 @@ async function getJSON(path) {
   if (!match) throw new Error('保存データを読み込めません。');
   return jsonAsset(match[1]);
 }
-const annotations=new AnnotationView({buttons:{fingers:[$('showFingers'),$('scoreOnlyFingers')],solfege:[$('showSolfege'),$('scoreOnlySolfege')]},read:store.get,save:store.set,makeURL:blobURL,onError:e=>toast(e.message)});
+const annotations=new AnnotationView({buttons:{fingers:[$('showFingers'),$('scoreOnlyFingers')],solfege:[$('showSolfege'),$('scoreOnlySolfege')]},colors:{fingers:[$('fingerColor'),$('scoreOnlyFingerColor')],solfege:[$('solfegeColor'),$('scoreOnlySolfegeColor')]},read:store.get,save:store.set,makeURL:blobURL,onError:e=>toast(e.message)});
 let objectURLs = [];
 function revokeURLs() { for (const url of objectURLs) URL.revokeObjectURL(url); objectURLs = []; }
 function blobURL(blob) { const url = URL.createObjectURL(blob); objectURLs.push(url); return url; }
@@ -167,7 +167,7 @@ const prepareShell=(async()=>{
     if (!existing?.active || existing.active.scriptURL!==new URL('./sw.js',import.meta.url).href) await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
     else existing.update().catch(()=>{});
     await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),25000))]);
-    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v10');
+    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v11');
     for(const file of ['index.html','app.js','library.js','player.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','annotations.js','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリとピアノ音源の保存データが不足しています。オンラインで開き直してください。');
     offlineShellReady=true;const info=await metadata();if(info)$('storageState').textContent=`${info.songs.length}曲 保存済み · PCなしで使えます`;
     $('offlineHint').textContent='アプリ本体の保存は完了しています。保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';
