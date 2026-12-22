@@ -89,7 +89,7 @@ async function selectSong(song) {
       }catch(e){if(id===requestId){annotations.clear();$('annotationNotice').hidden=false;toast(e.message);}}
       if(id!==requestId)return;
     }
-    follower.load(data.tracking,data.duration,song.pages);
+    follower.load(data.tracking,data.duration,song.pages,annotations.bounds());
     player.load(data,measureTiming);player.setCountIn(measureTiming.length?Number($('countIn').value):0); player.setRate(Number($('speed').value)); ready=true; $('play').disabled=false; $('status').textContent='再生できます'; updateTransport();
   } catch(e) { if(id===requestId){$('status').textContent='読み込み失敗';toast(e.message);} }
 }
@@ -135,7 +135,8 @@ function setMarker(which) {
 $('setA').addEventListener('click', () => setMarker('a')); $('setB').addEventListener('click', () => setMarker('b')); $('resetAB').addEventListener('click', () => { if (ready) { player.setLoop(player.mode, 0, player.duration); toast('区間を曲全体に戻しました'); } });
 $('volume').value = String(store.get('volume', 70)); player.setVolume(Number($('volume').value) / 100); $('volume').addEventListener('input', () => { player.setVolume(Number($('volume').value) / 100); store.set('volume', Number($('volume').value)); });
 for (const [id, hand] of [['muteLeft', 'left'], ['muteRight', 'right']]) $(id).addEventListener('click', () => { const muted = $(id).getAttribute('aria-pressed') !== 'true'; $(id).setAttribute('aria-pressed', String(muted)); $(id).textContent = `${hand === 'left' ? '左手' : '右手'} ${muted ? 'OFF' : 'ON'}`; player.mute(hand, muted); });
-function setZoom(value) { zoom = clamp(value, .75, 2); $('score').style.setProperty('--zoom', zoom); $('zoomLabel').textContent = Math.round(zoom * 100) + '%'; }
+function setZoom(value) { zoom = clamp(value, .75, 2); $('score').style.setProperty('--zoom', zoom); $('zoomLabel').textContent = Math.round(zoom * 100) + '%'; if(ready)follower.update(player.position,player.playing&&!player.countInState,followScore,followScore); }
+window.addEventListener('resize',()=>{if(ready)requestAnimationFrame(()=>follower.update(player.position,player.playing&&!player.countInState,followScore,followScore));});
 $('zoomOut').addEventListener('click', () => setZoom(zoom - .25)); $('zoomIn').addEventListener('click', () => setZoom(zoom + .25));
 $('pageSelect').addEventListener('change', () => { const element = $('page-' + $('pageSelect').value), y = element.getBoundingClientRect().top + window.scrollY - 80; window.scrollTo({ top: y, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); });
 $('helpButton').addEventListener('click', () => $('help').showModal()); $('closeHelp').addEventListener('click', () => $('help').close());

@@ -43,6 +43,27 @@ export class AnnotationView {
     this.sync();
   }
   clear(){this.generation++;this.revision++;this.pages=[];this.available=false;this.sync();}
+  bounds(){
+    const result=new Map();
+    for(const [index,page]of this.pages.entries()){
+      const svg=page.root.cloneNode(true),boxes=[];
+      svg.style.cssText='position:fixed;left:-10000px;top:0;visibility:hidden;pointer-events:none';
+      document.body.append(svg);
+      try{
+        const view=svg.viewBox.baseVal,base=svg.getCTM()?.inverse();
+        if(view.height>0&&base)for(const el of svg.querySelectorAll('.Fingering,.Solfege')){
+          const b=el.getBBox(),matrix=el.getCTM();if(!matrix||!b.height)continue;
+          const transform=base.multiply(matrix),ys=[];
+          for(const x of [b.x,b.x+b.width])for(const y of [b.y,b.y+b.height]){
+            const point=svg.createSVGPoint();point.x=x;point.y=y;ys.push(point.matrixTransform(transform).y);
+          }
+          boxes.push({top:(Math.min(...ys)-view.y)/view.height,bottom:(Math.max(...ys)-view.y)/view.height});
+        }
+      }finally{svg.remove();}
+      result.set(index+1,boxes);
+    }
+    return result;
+  }
   sync(){for(const kind of ['fingers','solfege'])for(const b of this.buttons[kind]){
     b.disabled=!this.available;b.setAttribute('aria-pressed',String(this[kind]));
     b.textContent=`${kind==='fingers'?'指番号':'ドレミ'} ${this[kind]?'ON':'OFF'}`;

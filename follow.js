@@ -32,9 +32,36 @@ export function cursorAt(m, time) {
   return Math.max(m.x,Math.min(m.x+m.w,a[1]+Math.max(0,b[1]-a[1])*fraction));
 }
 
-export function scorePageCrops(measures) {
+export function scoreSystemBounds(measures,annotations=new Map()) {
+  const pages=new Map(),result=new Map();
+  for(const m of measures){
+    if(!pages.has(m.page))pages.set(m.page,[]);
+    const systems=pages.get(m.page);let system=systems.find(s=>Math.abs(s.y-m.y)<.002);
+    if(!system){system={y:m.y,end:m.y+m.h,top:Math.max(0,m.y-.025),bottom:Math.min(1,m.y+m.h+.025)};systems.push(system);}
+    system.end=Math.max(system.end,m.y+m.h);system.bottom=Math.max(system.bottom,Math.min(1,m.y+m.h+.025));result.set(m,system);
+  }
+  for(const [page,boxes]of annotations){
+    const systems=pages.get(page)||[];
+    for(const b of boxes){
+      if(!Number.isFinite(b.top)||!Number.isFinite(b.bottom)||b.bottom<b.top)continue;
+      let best=null,distance=Infinity;
+      for(const s of systems){const d=Math.max(s.y-b.bottom,b.top-s.end,0);if(d<distance){best=s;distance=d;}}
+      if(best){best.top=Math.min(best.top,Math.max(0,b.top-.008));best.bottom=Math.max(best.bottom,Math.min(1,b.bottom+.008));}
+    }
+  }
+  return result;
+}
+
+export function followScrollDelta(top,bottom,visibleTop,visibleBottom) {
+  if(top>=visibleTop&&bottom<=visibleBottom)return 0;
+  // Keep the complete annotated system visible whenever it fits the viewport.
+  if(bottom-top<=visibleBottom-visibleTop)return top<visibleTop?top-visibleTop:bottom-visibleBottom;
+  return top-visibleTop;
+}
+
+export function scorePageCrops(measures,systems=new Map()) {
   const pages=new Map();
-  for(const m of measures){const old=pages.get(m.page)||{top:1,bottom:0};old.top=Math.min(old.top,m.y);old.bottom=Math.max(old.bottom,m.y+m.h);pages.set(m.page,old);}
+  for(const m of measures){const old=pages.get(m.page)||{top:1,bottom:0},s=systems.get(m);old.top=Math.min(old.top,s?.top??m.y);old.bottom=Math.max(old.bottom,s?.bottom??m.y+m.h);pages.set(m.page,old);}
   const first=Math.min(...pages.keys());
   for(const [page,crop] of pages){crop.top=page===first?0:Math.max(0,crop.top-.065);crop.bottom=Math.min(1,crop.bottom+.065);crop.span=crop.bottom-crop.top;}
   return pages;
@@ -46,11 +73,12 @@ export class ScoreFollower {
   }
   clear() {
     for (const {box,cursor} of this.overlays.values()) { box.remove();cursor.remove(); }
-    this.overlays.clear();this.measures=[];this.index=-1;this.wasPlaying=false;
+    this.overlays.clear();this.measures=[];this.systems=new Map();this.index=-1;this.wasPlaying=false;
     this.label.textContent='';this.notice.hidden=true;
   }
-  load(tracking,duration,pages) {
+  load(tracking,duration,pages,annotations=new Map()) {
     this.clear();this.measures=validateTracking(tracking,duration,pages)||[];
+    this.systems=scoreSystemBounds(this.measures,annotations);
     this.button.disabled=!this.measures.length;
     if (!this.measures.length) { this.notice.hidden=false;this.notice.textContent='再生位置の色付けには、新しい「ピアノ34曲_保存用.pianolib」を「曲を保存・更新」から読み込んでください。';return; }
     for (const page of new Set(this.measures.map(m=>m.page))) {
@@ -60,10 +88,11 @@ export class ScoreFollower {
       box.setAttribute('aria-hidden','true');cursor.setAttribute('aria-hidden','true');paper.append(box,cursor);
       this.overlays.set(page,{box,cursor});
     }
+    if(this.continuous)this.setContinuous(true);
     this.update(0,false,false);
   }
   setContinuous(on) {
-    this.continuous=on;this.crops=scorePageCrops(this.measures);this.index=-1;
+    this.continuous=on;this.crops=scorePageCrops(this.measures,this.systems);this.index=-1;
     for(const paper of this.root.querySelectorAll('.score-paper')){
       const page=Number(paper.parentElement.id.replace('page-','')),crop=this.crops.get(page)||{top:0,span:1};
       const image=paper.querySelector('img');
@@ -92,9 +121,17 @@ export class ScoreFollower {
     }
     box.hidden=false;cursor.hidden=false;cursor.style.left=`${cursorAt(m,time)*100}%`;
     if(follow && ((playing && (changed || !this.wasPlaying)) || force)) {
-      const rect=box.getBoundingClientRect(),toolbar=document.querySelector('.score-toolbar');
-      const toolbarHeight=toolbar?.getBoundingClientRect().height||0,top=toolbarHeight+24;
-      if(rect.top<top || rect.bottom>window.innerHeight-24) window.scrollTo({top:window.scrollY+rect.top-top,behavior:'auto'});
+      const paper=box.parentElement.getBoundingClientRect(),crop=this.continuous?this.crops.get(m.page):{top:0,span:1},system=this.systems.get(m);
+      const top=paper.top+(system.top-crop.top)/crop.span*paper.height,bottom=paper.top+(system.bottom-crop.top)/crop.span*paper.height;
+      const viewport=window.visualViewport;let visibleTop=(viewport?.offsetTop||0)+16,visibleBottom=(viewport?.offsetTop||0)+(viewport?.height||window.innerHeight)-16;
+      const toolbar=document.querySelector('.score-toolbar')?.getBoundingClientRect();
+      if(toolbar&&toolbar.height&&toolbar.top<=visibleTop&&toolbar.bottom>visibleTop)visibleTop=toolbar.bottom+16;
+      for(const id of ['followingPlayer','scoreOnlyControls']){
+        const rect=document.getElementById(id)?.getBoundingClientRect();
+        if(rect?.height&&rect.top>visibleTop&&rect.top<visibleBottom)visibleBottom=rect.top-16;
+      }
+      const delta=followScrollDelta(top,bottom,visibleTop,visibleBottom);
+      if(Math.abs(delta)>1)window.scrollTo({top:window.scrollY+delta,behavior:'auto'});
       document.getElementById('pageSelect').value=String(m.page);
     }
     if (follow && (playing || force)) {
