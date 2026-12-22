@@ -35,7 +35,7 @@ export class ScoreOnlyMode {
   }
   hideControls(){clearTimeout(this.timer);this.controls.hidden=true;}
   sync(){
-    this.playButton.textContent=this.player.playing?'Ⅱ 一時停止':'▶ 再生';
+    this.playButton.textContent=this.player.playing?'Ⅱ 一時停止':this.player.waitMode?'▶ 練習開始':'▶ 再生';
     this.playButton.setAttribute('aria-label',this.player.playing?'譜面のみモードの再生を一時停止':'譜面のみモードで再生');
     this.playButton.disabled=document.getElementById('play').disabled;
     const count=this.player.countInState,badge=document.getElementById('scoreOnlyCount');

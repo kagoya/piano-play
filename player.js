@@ -1,6 +1,7 @@
 // Recorded grand piano. Practice speed changes the musical clock, not pitch.
 import { PianoSamples } from './piano-samples.js';
 import { countInPlan } from './count-in.js';
+import { MicrophonePractice,practiceTargets } from './mic-wait.js';
 export const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 export function lowerBound(notes, value) {
   let lo = 0, hi = notes.length;
@@ -18,6 +19,7 @@ export class PianoPlayer extends EventTarget {
     this.playing = false; this.base = 0; this.anchor = 0; this.voices = new Set(); this.volume = .7; this.muted = [false, false]; this.generation = 0;
     this.samples = new PianoSamples();
     this.countInBars=0;this.countPlan=null;this.measureTiming=[];this.measureVisits=[];
+    this.waitMode=false;this.waitPractice=new MicrophonePractice(this);
   }
   signal(type) { this.dispatchEvent(new Event(type)); }
   load(data,measureTiming=[]) {
@@ -25,7 +27,7 @@ export class PianoPlayer extends EventTarget {
   }
   get end() { return this.mode === 'ab' ? this.b : this.duration; }
   get loopStart() { return this.mode === 'ab' ? this.a : this.mode === 'all' ? 0 : null; }
-  get position() { return this.playing ? clockPosition(this.base, this.ctx.currentTime - this.anchor, this.rate, this.end, this.loopStart) : this.base; }
+  get position() { return this.playing ? this.waitMode?this.waitPractice.position():clockPosition(this.base, this.ctx.currentTime - this.anchor, this.rate, this.end, this.loopStart) : this.base; }
   timingAt(position) {
     let lo=0,hi=this.measureVisits.length;
     while(lo<hi){const mid=(lo+hi)>>>1;if(this.measureVisits[mid].t<=position)lo=mid+1;else hi=mid;}
@@ -33,6 +35,7 @@ export class PianoPlayer extends EventTarget {
     return this.measureTiming[measure-1]||{beats:4,unit:4,bpm:this.initialTempo||120};
   }
   get countInState() {
+    if(this.playing&&this.waitMode)return this.waitPractice.countInState();
     const plan=this.countPlan;if(!this.playing||!plan||this.ctx.currentTime>=this.anchor)return null;
     const index=clamp(Math.floor((this.ctx.currentTime-plan.start)/plan.beatSeconds),0,plan.totalBeats-1);
     return {...plan,beat:index%plan.beats+1,bar:Math.floor(index/plan.beats)+1};
@@ -73,18 +76,26 @@ export class PianoPlayer extends EventTarget {
     if (this.playing || !this.notes.length) return;
     this.ensureAudio(); const gen = ++this.generation; await this.ctx.resume();
     if (gen !== this.generation) return;
+    if(this.waitMode){
+      if(!practiceTargets(this.notes,this.waitPractice.hand).length)throw Error('選んだ手の音符がありません。練習する手を変更してください。');
+      if(!await this.waitPractice.open(gen))return;
+      try{await this.ctx.resume();if(gen!==this.generation)return;if(this.ctx.state!=='running')throw Error('音声を開始できません。もう一度開始してください。');}
+      catch(e){this.waitPractice.close();throw e;}
+    }else{
     this.signal('loading');
     await this.samples.prepare(this.ctx, this.notes);
     if (gen !== this.generation) return;
     await this.ctx.resume();
     if (gen !== this.generation) return;
     if (this.ctx.state !== 'running') throw new Error('音声を開始できませんでした。もう一度「再生」を押してください。');
+    }
     if (this.base >= this.end - .01 || (this.mode === 'ab' && this.base < this.a)) this.base = this.loopStart ?? 0;
-    this.playing = true; this.armTimeline(true);
-    this.timer = setInterval(() => this.schedule(), 25);
+    this.playing = true;
+    if(this.waitMode)this.waitPractice.begin(true);else{this.armTimeline(true);this.timer = setInterval(() => this.schedule(), 25);}
     const frame = () => {
       if (!this.playing) return;
-      if (this.loopStart === null && this.ctx.currentTime >= this.anchor + (this.duration - this.base) / this.rate) {
+      if(this.waitMode){this.waitPractice.tick();if(!this.playing)return;}
+      if (!this.waitMode&&this.loopStart === null && this.ctx.currentTime >= this.anchor + (this.duration - this.base) / this.rate) {
         this.pause(); this.base = this.duration; this.signal('ended'); this.signal('change'); return;
       }
       this.signal('tick'); this.raf = requestAnimationFrame(frame);
@@ -99,7 +110,7 @@ export class PianoPlayer extends EventTarget {
     }
   }
   schedule() {
-    if (!this.playing || this.ctx.state !== 'running') return;
+    if (this.waitMode||!this.playing || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime, horizon = now + .15;
     for (let guard = 0; guard < 2000; guard++) {
       const boundary = this.cycleTime + (this.end - this.cyclePosition) / this.rate;
@@ -138,12 +149,12 @@ export class PianoPlayer extends EventTarget {
   }
   pause() {
     if (this.playing) this.base = this.position;
-    this.playing = false; this.countPlan=null;this.generation++; clearInterval(this.timer); cancelAnimationFrame(this.raf); this.stopVoices(); this.signal('change');
+    this.playing = false; this.waitPractice.close();this.countPlan=null;this.generation++; clearInterval(this.timer); cancelAnimationFrame(this.raf); this.stopVoices(); this.signal('change');
   }
   reanchor(position) {
     const counting=!!this.countInState;
     this.base = clamp(position, 0, this.duration);
-    if (this.playing) { this.stopVoices(); this.armTimeline(counting); }
+    if (this.playing) { this.stopVoices();if(this.waitMode)this.waitPractice.begin(counting);else this.armTimeline(counting); }
     this.signal('change');
   }
   seek(position) {
@@ -157,5 +168,7 @@ export class PianoPlayer extends EventTarget {
     this.reanchor(mode === 'ab' && this.playing && (position < this.a || position >= this.b) ? this.a : position);
   }
   setVolume(value) { this.volume = clamp(value, 0, 1); if (this.master) this.master.gain.setTargetAtTime(this.volume * .6, this.ctx.currentTime, .02); }
+  setWaitMode(on){this.pause();this.waitMode=!!on;this.signal('change');}
+  setPracticeHand(hand){this.pause();this.waitPractice.hand=['right','left','both'].includes(hand)?hand:'right';this.signal('change');}
   mute(hand, value) { const i = hand === 'right' ? 0 : 1; this.muted[i] = value; if (this.hands) this.hands[i].gain.setTargetAtTime(value ? 0 : 1, this.ctx.currentTime, .015); }
 }

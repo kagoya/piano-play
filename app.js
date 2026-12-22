@@ -4,7 +4,9 @@ import { PianoPlayer, clamp } from './player.js';
 import { ScoreFollower } from './follow.js';
 import { readMeasureTiming } from './count-in.js';
 import { ScoreOnlyMode } from './score-mode.js';
+import {noteName} from './mic-wait.js';
 const $ = id => document.getElementById(id), player = new PianoPlayer();
+function setText(id,text){const el=$(id);if(el.textContent!==text)el.textContent=text;}
 const store = { get(k, fallback) { try { return JSON.parse(localStorage.getItem('piano.' + k)) ?? fallback; } catch { return fallback; } }, set(k, v) { try { localStorage.setItem('piano.' + k, JSON.stringify(v)); } catch {} } };
 const follower = new ScoreFollower($('score'), $('measurePosition'), $('trackingNotice'), $('followScore'));
 let followScore = store.get('followScore', true);
@@ -108,8 +110,19 @@ function updateTransport() {
   $('countInHint').textContent=`${timing.beats}/${timing.unit}拍子 · ♩=${Math.round(timing.bpm*player.rate)}`;
   $('followingPlayer').hidden = !player.playing || (!follower.measures.length&&!counting);
   $('followNow').textContent = counting?`カウント ${counting.bar}/${counting.bars}小節 · ${counting.beat}/${counting.beats}拍`:`${$('measurePosition').textContent} · ${time(pos)}`;
-  $('playLabel').textContent = player.playing ? '一時停止' : '再生'; $('playIcon').textContent = player.playing ? 'Ⅱ' : '▶'; $('play').setAttribute('aria-label', player.playing ? '一時停止' : '再生');
-  if (ready) $('status').textContent = counting?`カウントイン ${counting.beat} / ${counting.beats}拍`:player.playing ? '再生中' : pos >= player.duration && player.duration ? '再生終了' : '再生できます';
+  const startLabel=player.waitMode?'練習開始':'再生';
+  $('playLabel').textContent = player.playing ? '一時停止' : startLabel; $('playIcon').textContent = player.playing ? 'Ⅱ' : '▶'; $('play').setAttribute('aria-label', player.playing ? '一時停止' : startLabel);
+  $('scoreOnlyStart').textContent=player.waitMode?'譜面のみで練習':'譜面のみで再生';
+  if (ready) setText('status',counting?`カウントイン ${counting.beat} / ${counting.beats}拍`:player.waitMode?(player.playing?'マイクで練習中':'待つ練習：停止中'):player.playing?'再生中':pos>=player.duration&&player.duration?'再生終了':'再生できます');
+  $('micPanel').hidden=!player.waitMode;$('practiceHandLabel').hidden=!player.waitMode;
+  $('muteLeft').hidden=player.waitMode;$('muteRight').hidden=player.waitMode;
+  const mic=player.waitPractice,target=player.playing?mic.clock?.target:null;
+  const targetText=target?`次の音：${target.pitches.map(noteName).join('・')}`:player.playing?'曲の終わりへ進んでいます':'開始すると次の音を表示します';
+  setText('micTarget',targetText);setText('micStatus',mic.status);$('micLevel').value=mic.level;
+  setText('micHeard',mic.detected.length?`聞き取った音：${mic.detected.map(noteName).join('・')}`:'ピアノの音を待っています');
+  $('skipMicNote').disabled=!player.waitMode||!target||!!counting;
+  $('scoreOnlyMic').hidden=!player.waitMode;$('scoreOnlyMic').textContent=targetText;
+  $('scoreOnlySkip').hidden=!player.waitMode;$('scoreOnlySkip').disabled=$('skipMicNote').disabled;
   $('aTime').textContent = time(player.a); $('bTime').textContent = time(player.b);
   const range = $('loopRange'); range.hidden = player.mode !== 'ab'; range.style.left = `${player.duration ? player.a / player.duration * 100 : 0}%`; range.style.width = `${player.duration ? (player.b - player.a) / player.duration * 100 : 0}%`;
 }
@@ -120,6 +133,10 @@ $('favoriteButton').addEventListener('click', () => { if (!selected) return; if 
 $('openLibrary').addEventListener('click', () => showLibrary(true)); $('closeLibrary').addEventListener('click', () => showLibrary(false)); $('backdrop').addEventListener('click', () => showLibrary(false));
 $('play').addEventListener('click', async () => { if (!ready) return; if (player.playing) player.pause(); else { $('play').disabled = true; try { await player.play(); } catch (e) { $('status').textContent='音源の読み込み失敗'; toast(e.message); } finally { $('play').disabled = !ready; } } });
 $('pauseFollowing').addEventListener('click', () => player.pause());
+$('practiceMode').addEventListener('change',()=>player.setWaitMode($('practiceMode').value==='mic'));
+$('practiceHand').addEventListener('change',()=>player.setPracticeHand($('practiceHand').value));
+$('micSensitivity').addEventListener('change',()=>{player.waitPractice.floor=Number($('micSensitivity').value);});
+for(const id of ['skipMicNote','scoreOnlySkip'])$(id).addEventListener('click',()=>player.waitPractice.skip());
 $('restart').addEventListener('click', () => player.seek(player.mode === 'ab' ? player.a : 0));
 $('progress').addEventListener('input', () => { if (ready) player.seek(Number($('progress').value)); });
 function setSpeed() { player.setRate(Number($('speed').value)); store.set('speed', Number($('speed').value)); }
@@ -168,8 +185,8 @@ const prepareShell=(async()=>{
     if (!existing?.active || existing.active.scriptURL!==new URL('./sw.js',import.meta.url).href) await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
     else existing.update().catch(()=>{});
     await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),25000))]);
-    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v11');
-    for(const file of ['index.html','app.js','library.js','player.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','annotations.js','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリとピアノ音源の保存データが不足しています。オンラインで開き直してください。');
+    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v13');
+    for(const file of ['index.html','app.js','library.js','player.js','mic-wait.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','annotations.js','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリとピアノ音源の保存データが不足しています。オンラインで開き直してください。');
     offlineShellReady=true;const info=await metadata();if(info)$('storageState').textContent=`${info.songs.length}曲 保存済み · PCなしで使えます`;
     $('offlineHint').textContent='アプリ本体の保存は完了しています。保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';
   }catch(e){$('offlineHint').textContent=e.message;$('storageState').textContent='オフライン準備が未完了です';}
