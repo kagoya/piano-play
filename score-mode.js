@@ -1,5 +1,5 @@
 export class ScoreOnlyMode {
-  constructor({root,player,follower,horizontal,onLayoutChange,onEnter,onError}){
+  constructor({root,player,follower,horizontal,split,onLayoutChange,onEnter,onError}){
     Object.assign(this,{root,player,follower,horizontal,onLayoutChange,onEnter,onError,active:false,timer:null});
     this.controls=document.getElementById('scoreOnlyControls');
     this.playButton=document.getElementById('scoreOnlyPlay');
@@ -9,7 +9,7 @@ export class ScoreOnlyMode {
     this.controls.addEventListener('pointerdown',()=>this.showControls());
     this.toggle=document.getElementById('switchLayout');
     this.toggle.addEventListener('click',()=>this.enter(!this.horizontal.active));
-    for(const surface of [this.root,horizontal.root])surface.addEventListener('click',event=>{
+    for(const surface of [this.root,horizontal.root,split.root])surface.addEventListener('click',event=>{
       if(!this.active||event.target.closest('button,a,input,select'))return;
       if(this.controls.hidden)this.showControls();else this.hideControls();
     });

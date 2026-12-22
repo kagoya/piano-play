@@ -84,6 +84,30 @@ body.score-only .score-paper .note-overlay{top:var(--crop-shift)}
 #horizontalSize{border:0;background:transparent;padding:4px 6px;min-height:44px;font-size:16px;font-weight:600}
 #horizontalSizes{display:none}
 .vertical-control{display:flex;align-items:center;gap:8px;white-space:nowrap}
+/* Each half keeps its own fixed slots, including a short final group. */
+.split-active #score,.split-active .page-label,.split-active #zoomIn,.split-active #zoomOut,.split-active #zoomLabel{display:none}
+#splitScore:not([hidden]){
+  display:grid;grid-template-rows:repeat(2,minmax(0,1fr));position:relative;
+  background:white;isolation:isolate;overflow:hidden;user-select:none;-webkit-user-select:none;
+  height:calc(100vh - var(--menu-space,0px));height:calc(100dvh - var(--menu-space,0px));
+}
+#splitScore::after{content:"";position:absolute;top:50%;left:2.5%;right:2.5%;height:1px;background:#d3dfd9;pointer-events:none}
+body.score-only.split-active{overflow:hidden;overscroll-behavior:none}
+body.score-only #splitScore:not([hidden]){
+  position:fixed;inset:0;height:100vh;height:100dvh;touch-action:manipulation;
+  padding:max(6px,env(safe-area-inset-top)) max(4px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(4px,env(safe-area-inset-left));
+}
+.split-half{display:grid;min-height:0;grid-template-rows:repeat(var(--rows-per-half),minmax(0,1fr));gap:4px;padding:6px 0}
+body.score-only #splitScore.split-mic .split-half:first-child{padding-top:50px}
+.split-row{display:block;width:100%;height:100%;min-height:0;overflow:hidden;pointer-events:none}
+.split-measure{fill:#ffce40;fill-opacity:.25;stroke:#c79114;stroke-opacity:.6;stroke-width:1.5;vector-effect:non-scaling-stroke}
+.split-cursor{stroke:#087dce;stroke-width:3;vector-effect:non-scaling-stroke}
+#splitScore .Fingering{fill:var(--finger-ink)}
+#splitScore .Solfege{fill:var(--solfege-ink)}
+#splitScore.no-fingers .Fingering,#splitScore.no-solfege .Solfege{display:none}
+.split-active .score-only-count{top:50%}
+.split-lower .score-only-controls{bottom:auto;top:max(12px,env(safe-area-inset-top))}
+.split-lower:has(.split-mic) .score-only-controls{top:calc(54px + env(safe-area-inset-top))}
 #verticalScroll{min-height:40px;padding:6px 10px;font-size:14px}
 #verticalModes{display:inline-flex;align-items:center;gap:2px;padding:3px;background:#162f29;border-radius:10px;white-space:nowrap}
 .horizontal #verticalModes{display:none}

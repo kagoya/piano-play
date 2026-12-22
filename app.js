@@ -5,6 +5,7 @@ import { ScoreFollower } from './follow.js';
 import { readMeasureTiming } from './count-in.js';
 import { ScoreOnlyMode } from './score-mode.js';
 import { HorizontalScore } from './horizontal.js';
+import { SplitScore } from './split-score.js';
 import { NoteFeedback, writtenNotes, practiceNotes } from './note-feedback.js';
 import {noteName} from './mic-wait.js';
 import {MicStaff} from './mic-staff.js';
@@ -14,6 +15,7 @@ const store = { get(k, fallback) { try { return JSON.parse(localStorage.getItem(
 const follower = new ScoreFollower($('score'), $('measurePosition'), $('trackingNotice'), $('followScore'));
 let followScore = store.get('followScore', true);
 const horizontal=new HorizontalScore($('horizontalScore'));
+const split=new SplitScore($('splitScore'),follower);
 const lineSize=$('horizontalSize'),lineSizes=$('horizontalSizes');
 function setLineSize(value){
   lineSize.value=String(value);
@@ -36,12 +38,13 @@ for(const option of lineSize.options){
   lineSizes.append(button);
 }
 setLineSize(store.get('horizontalSize',100));
-const feedback=new NoteFeedback(horizontal);
-const scoreMode=new ScoreOnlyMode({root:$('score'),player,follower,horizontal,onError:e=>toast(e.message),onEnter:()=>showLibrary(false),onLayoutChange:()=>{
-  if(!horizontal.active)follower.update(player.position,player.playing&&!player.countInState,followScore,followScore);
+const feedback=new NoteFeedback(horizontal,split);
+const scoreMode=new ScoreOnlyMode({root:$('score'),player,follower,horizontal,split,onError:e=>toast(e.message),onEnter:()=>showLibrary(false),onLayoutChange:()=>{
+  updateScore(player.position,true);
   feedback.show(player.waitPractice.feedback,player.waitPractice.heldNotes,player.position);
 }});
-let verticalMode=store.get('verticalMode','step')==='flow'?'flow':'step';
+let verticalMode=store.get('verticalMode','step');
+if(!['step','flow','split'].includes(verticalMode))verticalMode='step';
 const verticalScroll=$('verticalScroll'),verticalModes=$('verticalModes');
 function syncVerticalMode(){
   verticalScroll.value=followScore?verticalMode:'off';
@@ -59,8 +62,36 @@ function chooseVerticalMode(value){
   store.set('followScore',followScore);store.set('verticalMode',verticalMode);
   syncVerticalMode();
   if(ready&&!horizontal.active){
-    follower.update(player.position,player.playing,followScore,followScore&&(player.playing||scoreMode.active));
+    const pos=player.position;
+    updateScore(pos,player.playing||scoreMode.active);
+    feedback.show(player.waitPractice.feedback,player.waitPractice.heldNotes,pos);
   }
+}
+function updateScore(pos,force=false){
+  if(!ready)return;
+  if(horizontal.active){
+    if(split.active)split.close();
+    horizontal.update(pos);
+    return;
+  }
+  if(verticalScroll.value==='split'&&(scoreMode.active||player.playing)){
+    if(!split.active){
+      try{split.open(annotations.pages);}
+      catch(e){
+        toast(e.message);
+        verticalMode='step';
+        syncVerticalMode();
+      }
+    }
+    if(split.active){split.update(pos,player,force);return;}
+  }
+  if(split.active){
+    split.close();
+    follower.layoutPages();
+    if(!followScore)follower.update(pos,false,true,true);
+    force=true;
+  }
+  follower.update(pos,player.playing,followScore,followScore&&force);
 }
 for(const option of verticalScroll.options){
   const button=document.createElement('button');
@@ -83,7 +114,7 @@ async function getJSON(path) {
   if (!match) throw new Error('保存データを読み込めません。');
   return jsonAsset(match[1]);
 }
-const annotations=new AnnotationView({buttons:{fingers:[$('showFingers'),$('scoreOnlyFingers')],solfege:[$('showSolfege'),$('scoreOnlySolfege')]},colors:{fingers:[$('fingerColor')],solfege:[$('solfegeColor')]},read:store.get,save:store.set,makeURL:blobURL,onChange:view=>horizontal.annotate(view),onError:e=>toast(e.message)});
+const annotations=new AnnotationView({buttons:{fingers:[$('showFingers'),$('scoreOnlyFingers')],solfege:[$('showSolfege'),$('scoreOnlySolfege')]},colors:{fingers:[$('fingerColor')],solfege:[$('solfegeColor')]},read:store.get,save:store.set,makeURL:blobURL,onChange:view=>{horizontal.annotate(view);split.annotate(view);},onError:e=>toast(e.message)});
 let objectURLs = [];
 function revokeURLs() { for (const url of objectURLs) URL.revokeObjectURL(url); objectURLs = []; }
 function blobURL(blob) { const url = URL.createObjectURL(blob); objectURLs.push(url); return url; }
@@ -111,7 +142,7 @@ function renderList() {
 function showLibrary(open) { $('library').classList.toggle('open', open); $('backdrop').hidden = !open; $('openLibrary').setAttribute('aria-expanded', String(open)); if (open) $('search').focus(); }
 function updateFavorite() { const on = selected && favorites.has(selected.id); $('favoriteButton').textContent = on ? '♥' : '♡'; $('favoriteButton').setAttribute('aria-pressed', String(!!on)); $('favoriteButton').setAttribute('aria-label', on ? 'お気に入りから削除' : 'お気に入りに追加'); }
 async function selectSong(song) {
-  scoreMode.exit();feedback.clear();horizontal.load([],[]);
+  scoreMode.exit();feedback.clear();horizontal.load([],[]);split.clear();
   $('horizontalStart').disabled=true;
   const id = ++requestId; player.pause(); ready = false; annotations.clear(); follower.clear(); selected = song; store.set('lastSong', song.id); showLibrary(false); renderList(); updateFavorite();
   $('play').disabled = true; $('status').textContent = '読み込み中'; $('songTitle').textContent = song.title; $('songNumber').textContent = `${scoreNumber(song)} / MY PIANO COLLECTION`;
@@ -225,8 +256,6 @@ function updateTransport() {
   const pos = player.position; $('currentTime').textContent = time(pos); $('progress').max = player.duration || 100; $('progress').value = pos; $('progress').setAttribute('aria-valuetext', time(pos));
   const counting=player.countInState,timing=player.timingAt(pos);
   updateMeter();
-  if(horizontal.active) horizontal.update(pos);
-  feedback.show(player.waitPractice.feedback,player.waitPractice.heldNotes,player.position);
   scoreMode.sync();$('scoreOnlyStart').disabled=!ready;$('scoreOnly').disabled=!ready;
   $('horizontalStart').disabled=!ready||!horizontal.available;
   setText('horizontalStart',player.playing?'横スクロールに切替':player.waitMode?'横スクロールで練習':'横スクロールで再生');
@@ -268,7 +297,8 @@ function updateTransport() {
   $('aTime').textContent = time(player.a); $('bTime').textContent = time(player.b);
   const range = $('loopRange'); range.hidden = player.mode !== 'ab'; range.style.left = `${player.duration ? player.a / player.duration * 100 : 0}%`; range.style.width = `${player.duration ? (player.b - player.a) / player.duration * 100 : 0}%`;
   // Measure the viewport after the count-in, toolbar and mic controls settle.
-  if (ready&&!horizontal.active) follower.update(pos, player.playing, followScore);
+  updateScore(pos);
+  feedback.show(player.waitPractice.feedback,player.waitPractice.heldNotes,pos);
   $('followNow').textContent = counting?`カウント ${counting.bar}/${counting.bars}小節 · ${counting.beat}/${counting.beats}拍`:`${$('measurePosition').textContent} · ${time(pos)}`;
 }
 $('search').addEventListener('input', renderList);
@@ -286,7 +316,7 @@ async function beginPlayback(scoreOnly=true,line=horizontal.active){
   try{await player.play();}catch(e){if(player.waitMode)scoreMode.exit();$('status').textContent='再生を開始できません';toast(e.message);}
   finally{
     $('play').disabled=!ready;updateTransport();
-    if(player.playing&&follower.continuous&&(follower.threeRows||follower.portrait||follower.flowEnabled)&&followScore)scoreMode.hideControls();
+    if(player.playing&&follower.continuous&&(follower.threeRows||follower.portrait||follower.flowEnabled||split.active)&&followScore)scoreMode.hideControls();
     else if(scoreMode.active)scoreMode.showControls();
   }
 }
@@ -343,6 +373,12 @@ for (const [id, hand] of [['muteLeft', 'left'], ['muteRight', 'right']]) $(id).a
 function setZoom(value) { zoom = clamp(value, .75, 2); $('score').style.setProperty('--zoom', zoom); $('zoomLabel').textContent = Math.round(zoom * 100) + '%'; if(ready)follower.update(player.position,player.playing&&!player.countInState,followScore,followScore); }
 window.addEventListener('resize',()=>{if(ready)requestAnimationFrame(()=>{
   if(horizontal.active||!ready)return;
+  if(split.active){
+    const pos=player.position;
+    split.update(pos,player,true);
+    feedback.show(player.waitPractice.feedback,player.waitPractice.heldNotes,pos);
+    return;
+  }
   if(follower.continuous)follower.layoutPages();
   follower.update(player.position,player.playing&&!player.countInState,followScore,followScore);
 });});
@@ -355,11 +391,10 @@ let lastTransport=0;
 player.addEventListener('tick',()=>{
   // Move the score every frame without rebuilding the hidden controls.
   const flowing=scoreMode.active&&followScore&&follower.flowEnabled&&!player.countInState;
-  if((horizontal.active||flowing)&&performance.now()-lastTransport<90&&feedback.last===player.waitPractice.feedback){
+  if((horizontal.active||flowing||split.active&&!player.countInState)&&performance.now()-lastTransport<90&&feedback.last===player.waitPractice.feedback){
     if(player.waitMode){showInputLevel(player.waitPractice.level);showLiveStaff();}
     const pos=player.position;
-    if(horizontal.active)horizontal.update(pos);
-    else follower.update(pos,player.playing,followScore);
+    updateScore(pos);
     feedback.show(player.waitPractice.feedback,player.waitPractice.heldNotes,pos);
   }else{lastTransport=performance.now();updateTransport();}
 });
@@ -393,8 +428,8 @@ const prepareShell=(async()=>{
     if (!existing?.active || existing.active.scriptURL!==new URL('./sw.js',import.meta.url).href) await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
     else existing.update().catch(()=>{});
     await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),25000))]);
-    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v29');
-    for(const file of ['index.html','app.js','library.js','player.js','mic-wait.js','mic-staff.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','annotations.js','horizontal.js','note-feedback.js','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリとピアノ音源の保存データが不足しています。オンラインで開き直してください。');
+    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v30');
+    for(const file of ['index.html','app.js','library.js','player.js','mic-wait.js','mic-staff.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','annotations.js','horizontal.js','split-score.js','note-feedback.js','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリとピアノ音源の保存データが不足しています。オンラインで開き直してください。');
     offlineShellReady=true;const info=await metadata();if(info)$('storageState').textContent=`${info.songs.length}曲 保存済み · PCなしで使えます`;
     $('offlineHint').textContent='アプリ本体の保存は完了しています。保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';
   }catch(e){$('offlineHint').textContent=e.message;$('storageState').textContent='オフライン準備が未完了です';}

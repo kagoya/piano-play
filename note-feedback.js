@@ -115,7 +115,7 @@ export function indexNotes(layout,measures,notes,written) {
 }
 
 export class NoteFeedback {
-  constructor(line) {this.line=line;this.painted=[];}
+  constructor(line,split) {this.line=line;this.split=split;this.painted=[];}
   load(notes,written) {
     this.clear();
     this.notes=notes;
@@ -128,7 +128,7 @@ export class NoteFeedback {
   }
   clear() {
     for(const el of this.painted) {
-      if(el.classList.contains('note-overlay')) el.remove();
+      if(el.classList.contains('note-overlay')||el.classList.contains('split-hit')) el.remove();
       else el.classList.remove('mic-note-hit','mic-note-held');
     }
     this.painted=[];
@@ -136,8 +136,10 @@ export class NoteFeedback {
   }
   show(feedback,held,position=0) {
     const line=this.line;
-    if(this.last===feedback && this.lastHeld===held && this.horizontal===line.active && position<this.nextTie) return;
+    const row=this.split?.activeSvg;
+    if(this.last===feedback && this.lastHeld===held && this.horizontal===line.active && this.row===row && position<this.nextTie) return;
     this.clear();
+    this.row=row;
     this.nextTie=Infinity;
     this.horizontal=line.active;
     this.last=feedback;this.lastHeld=held;
@@ -156,6 +158,13 @@ export class NoteFeedback {
       if(line.active) {
         const el=line.visible.get(block)?.querySelector(`[data-head="${head}"]`);
         if(el){el.classList.add(state);this.painted.push(el);}
+      } else if(row) {
+        const staff=this.split.rows[Number(row.dataset.row)];
+        if(staff.page!==page||Math.abs(staff.y-block.system.y)>.002)continue;
+        const el=glyph.el.cloneNode(true);
+        el.classList.add(state,'split-hit');
+        row.append(el);
+        this.painted.push(el);
       } else {
         let overlay=overlays.get(page);
         if(!overlay) {
