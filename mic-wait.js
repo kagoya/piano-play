@@ -6,7 +6,8 @@ export function practiceTargets(notes,hand='right'){
   for(const n of notes){
     if(hand!=='both'&&n[4] !== (hand==='left'?1:0))continue;
     let g=groups.at(-1);
-    if(!g||n[0]-g.t>.025){g={t:n[0],pitches:[]};groups.push(g);}
+    if(!g||n[0]-g.t>.025){g={t:n[0],pitches:[],notes:[]};groups.push(g);}
+    g.notes.push(n);
     if(!g.pitches.includes(n[2]))g.pitches.push(n[2]);
   }
   for(const g of groups)g.pitches.sort((a,b)=>a-b);
@@ -26,13 +27,19 @@ export function spectralPitches(db,sampleRate,fftSize,floor=-72){
     if(!Number.isFinite(midi)||pitch<21||pitch>108||Math.abs(midi-pitch)>.38)continue;
     candidates.set(pitch,Math.max(candidates.get(pitch)||0,10**(db[i]/20)));
   }
-  const result=new Map(),minimum=10**(threshold/20);
+  const result=new Map(),minimum=10**(threshold/20),strongBass=10**((peak-12)/20);
   for(const [p,amplitude]of [...candidates].sort((a,b)=>a[0]-b[0])){
-    if(p<45&&!candidates.has(p+12)&&!candidates.has(p+19))continue;
+    if(p<45&&amplitude<strongBass&&!candidates.has(p+12)&&!candidates.has(p+19))continue;
     let explained=0;
     for(const [low,a]of result){
       const ratio=2**((p-low)/12),harmonic=Math.round(ratio);
-      if(harmonic>=2&&harmonic<=8&&Math.abs(12*Math.log2(ratio/harmonic))<.45)explained+=a*(harmonic===2?1.6:2/harmonic**.85);
+      if(harmonic>=2&&harmonic<=8&&Math.abs(12*Math.log2(ratio/harmonic))<.45){
+        // Two simultaneous fundamentals on a clean keyboard signal can be
+        // an octave apart. Don't discard the upper key when the levels are
+        // comparable and there is no other evidence of an overtone series.
+        if(harmonic===2&&amplitude>=a*.85&&!candidates.has(low+19)&&!candidates.has(low+24))continue;
+        explained+=a*(harmonic===2?1.6:2/harmonic**.85);
+      }
     }
     const residual=amplitude-explained;
     if(residual>=minimum&&residual>=amplitude*.18)result.set(p,residual);
@@ -42,20 +49,28 @@ export function spectralPitches(db,sampleRate,fftSize,floor=-72){
 
 export class AttackMatcher{
   constructor(){this.previous=new Map();this.attacks=new Map();this.target=null;}
-  arm(target,now){this.target=target;this.armed=now;this.hits=new Map();this.stable=new Map();}
+  arm(target,now){this.target=target;this.armed=now;this.hits=new Set();this.stable=new Map();this.lastSeen=new Map();}
   feed(levels,now){
     for(const [p,value]of levels){const old=this.previous.get(p)||0;if(value>old*1.8)this.attacks.set(p,now);}
     this.previous=new Map(levels);
     if(!this.target)return false;
+    // Never accumulate a chord from separate, already released subsets.
+    this.hits.clear();
     for(const p of this.target.pitches){
       const attack=this.attacks.get(p)??-Infinity;
-      if(levels.has(p)&&attack>=this.armed-.09&&now-attack<.3){
+      if(levels.has(p)&&attack>=this.armed-.09){
         if(!this.stable.has(p))this.stable.set(p,now);
-        if(now-this.stable.get(p)>=.045)this.hits.set(p,now);
-      }else this.stable.delete(p);
+        this.lastSeen.set(p,now);
+        // A piano attack briefly spreads energy into neighbouring bins.
+        // Let that transient settle before crediting a multi-note chord.
+        if(now-this.stable.get(p)>=(this.target.pitches.length>=3 ? .115 : .05))this.hits.add(p);
+      }else if(now-this.lastSeen.get(p)>.04){
+        // A momentary dip may preserve the stability timer, but the pitch
+        // itself is never credited in a frame where it is absent.
+        this.stable.delete(p);
+      }
     }
-    // All chord tones must be detected together, allowing a gently rolled chord.
-    return this.target.pitches.every(p=>now-(this.hits.get(p)??-Infinity)<.22);
+    return this.hits.size===this.target.pitches.length;
   }
 }
 
@@ -68,7 +83,7 @@ export class WaitClock{
 }
 
 export class MicrophonePractice{
-  constructor(player){this.player=player;this.hand='right';this.floor=-72;this.status='停止中';this.level=0;this.detected=[];}
+  constructor(player){this.player=player;this.hand='both';this.floor=-72;this.status='停止中';this.level=0;this.detected=[];}
   async open(generation){
     const p=this.player;
     if(!navigator.mediaDevices?.getUserMedia)throw Error('マイク入力に対応したSafariで、HTTPSのアプリを開いてください。');
@@ -88,13 +103,25 @@ export class MicrophonePractice{
   }
   begin(withCountIn=true){
     const p=this.player,now=p.ctx.currentTime;
-    this.clock=new WaitClock(practiceTargets(p.notes,this.hand).filter(g=>g.t>=(p.loopStart??0)-.002),p.end,p.loopStart);
+    this.feedback=null;
+    this.clock=new WaitClock(practiceTargets(p.practiceNotes,this.hand).filter(g=>g.t>=(p.loopStart??0)-.002),p.end,p.loopStart);
     const plan=withCountIn?countInPlan(p.countInBars,p.rate,p.timingAt(p.base)):null;
     this.plan=plan?{...plan,start:now+.06}:null;this.start=now+.06+(plan?.duration||0);
     if(plan)for(let i=0;i<plan.totalBeats;i++)p.countClick(this.plan.start+i*plan.beatSeconds,i%plan.beats===0);
     this.clock.reset(p.base,this.start,p.rate);const previous=this.matcher?.previous;this.matcher=new AttackMatcher();if(previous)this.matcher.previous=previous;this.armedTarget=null;this.status='次の音を弾いてください';this.readyAt=this.start+(plan ? .4 : .12);
   }
   position(){return this.clock?.position(this.player.ctx.currentTime)??this.player.base;}
+  get matched(){return this.feedback?.target===this.clock?.target?this.feedback?.pitches||[]:[];}
+  showHits(target,now,complete) {
+    const pitches=target.pitches.filter(p=>this.matcher.hits.has(p));
+    if(!pitches.length){
+      if(!this.feedback?.complete)this.feedback=null;
+      return;
+    }
+    const old=this.feedback;
+    if(old?.target===target&&old.complete===complete&&old.pitches.length===pitches.length&&old.pitches.every((p,i)=>p===pitches[i]))return;
+    this.feedback={target,pitches,notes:target.notes.filter(n=>this.matcher.hits.has(n[2])),complete,until:now+.55};
+  }
   countInState(){
     const p=this.plan,now=this.player.ctx.currentTime;if(!p||now>=this.start)return null;
     const i=Math.max(0,Math.min(p.totalBeats-1,Math.floor((now-p.start)/p.beatSeconds)));return {...p,beat:i%p.beats+1,bar:Math.floor(i/p.beats)+1};
@@ -103,21 +130,30 @@ export class MicrophonePractice{
     const p=this.player,now=p.ctx.currentTime;if(now<this.start||!this.analyser)return;
     this.analyser.getFloatFrequencyData(this.spectrum);this.analyser.getFloatTimeDomainData(this.wave);
     let sum=0;for(const x of this.wave)sum+=x*x;this.level=Math.min(1,Math.sqrt(sum/this.wave.length)*12);
-    const levels=spectralPitches(this.spectrum,p.ctx.sampleRate,this.analyser.fftSize,this.floor);this.detected=[...levels.keys()];
     const target=this.clock.target;
-    if(target!==this.armedTarget){this.matcher.arm(target,now);this.armedTarget=target;}
+    const levels=spectralPitches(this.spectrum,p.ctx.sampleRate,this.analyser.fftSize,this.floor);
+    // Reject harmonics using the full spectrum first, then restrict the
+    // matcher and its readout to the notes in the selected staff(s).
+    this.detected=target?target.pitches.filter(pitch=>levels.has(pitch)):[];
+    const armed=target&&this.position()>=target.t-.10?target:null;
+    if(armed!==this.armedTarget){this.matcher.arm(armed,now);this.armedTarget=armed;}
     const matched=this.matcher.feed(levels,now);
+    if(this.feedback?.complete&&now>this.feedback.until)this.feedback=null;
     if(target&&this.position()>=target.t-.025){
       this.status=now<this.readyAt?'マイクを準備中':'この音を弾くまで待っています';
-      if(matched&&now>=this.readyAt){this.clock.accept(now);this.matcher.attacks.clear();this.status='OK';}
+      if(now>=this.readyAt){
+        this.showHits(target,now,matched);
+        if(matched){this.clock.accept(now);this.matcher.attacks.clear();this.status='OK';}
+        else if(this.matched.length)this.status=`${this.matched.length} / ${target.pitches.length} 音一致`;
+      }
     }else this.status='次の音へ進んでいます';
     if(this.position()>=p.end-.002){
       if(p.loopStart!==null){p.base=p.loopStart;this.begin(false);}
       else{p.pause();p.base=p.duration;p.signal('ended');p.signal('change');}
     }
   }
-  skip(){if(this.player.playing&&this.clock?.target){this.clock.accept(this.player.ctx.currentTime);this.matcher.attacks.clear();this.player.signal('tick');}}
+  skip(){if(this.player.playing&&this.clock?.target){this.feedback=null;this.clock.accept(this.player.ctx.currentTime);this.matcher.attacks.clear();this.player.signal('tick');}}
   close(){
-    const stream=this.stream;this.stream=null;stream?.getTracks().forEach(t=>t.stop());this.source?.disconnect();this.analyser?.disconnect();this.source=null;this.analyser=null;this.level=0;this.detected=[];this.status='停止中';this.plan=null;this.clock=null;this.matcher=null;
+    const stream=this.stream;this.stream=null;stream?.getTracks().forEach(t=>t.stop());this.source?.disconnect();this.analyser?.disconnect();this.source=null;this.analyser=null;this.level=0;this.detected=[];this.feedback=null;this.status='停止中';this.plan=null;this.clock=null;this.matcher=null;
   }
 }

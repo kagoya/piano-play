@@ -26,7 +26,7 @@ export function scoreXML(bytes) {
   throw new Error('楽譜の拍子情報が見つかりません。');
 }
 
-export function parseMeasureTiming(xml,fallbackTempo=120) {
+export function parseMeasureTiming(xml,fallbackTempo=120,onScore) {
   const document=new DOMParser().parseFromString(xml,'application/xml');
   if(document.querySelector('parsererror'))throw new Error('楽譜の拍子情報が正しくありません。');
   const score=document.querySelector('Score'),staff=score&&Array.from(score.children).find(e=>e.tagName==='Staff'&&e.querySelector('Measure'));
@@ -39,11 +39,12 @@ export function parseMeasureTiming(xml,fallbackTempo=120) {
     if(!Number.isInteger(beats)||beats<1||beats>12||![1,2,4,8,16,32].includes(unit)||!Number.isFinite(bpm)||bpm<10||bpm>600)throw new Error('拍子またはテンポが正しくありません。');
     measures.push({beats,unit,bpm});
   }
+  onScore?.(score);
   return measures;
 }
 
-export async function readMeasureTiming(blob,fallbackTempo) {
-  return parseMeasureTiming(scoreXML(new Uint8Array(await blob.arrayBuffer())),fallbackTempo);
+export async function readMeasureTiming(blob,fallbackTempo,onScore) {
+  return parseMeasureTiming(scoreXML(new Uint8Array(await blob.arrayBuffer())),fallbackTempo,onScore);
 }
 
 export function countInPlan(bars,rate,timing) {

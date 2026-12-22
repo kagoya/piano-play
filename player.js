@@ -27,7 +27,8 @@ export class PianoPlayer extends EventTarget {
     this.waitMode=false;this.waitPractice=new MicrophonePractice(this);
   }
   signal(type) { this.dispatchEvent(new Event(type)); }
-  load(data,measureTiming=[]) {
+  load(data,measureTiming=[],practiceNotes=data.notes) {
+    this.practiceNotes=practiceNotes;
     this.pause(); this.notes = data.notes; this.duration = data.duration; this.base = 0; this.a = 0; this.b = this.duration; this.mode = 'off'; this.measureTiming=measureTiming;this.measureVisits=data.tracking?.measures||[];this.initialTempo=data.tempo||120;this.signal('change');
   }
   get end() { return this.mode === 'ab' ? this.b : this.duration; }
@@ -83,7 +84,7 @@ export class PianoPlayer extends EventTarget {
     this.ensureAudio(); const gen = ++this.generation; await this.ctx.resume();
     if (gen !== this.generation) return;
     if(this.waitMode){
-      if(!practiceTargets(this.notes,this.waitPractice.hand).length)throw Error('選んだ手の音符がありません。練習する手を変更してください。');
+      if(!practiceTargets(this.practiceNotes,this.waitPractice.hand).length)throw Error('選んだ手の音符がありません。練習する手を変更してください。');
       if(!await this.waitPractice.open(gen))return;
       try{await this.ctx.resume();if(gen!==this.generation)return;if(this.ctx.state!=='running')throw Error('音声を開始できません。もう一度開始してください。');}
       catch(e){this.waitPractice.close();throw e;}

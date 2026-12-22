@@ -45,3 +45,45 @@ body.score-only .score-paper img{position:absolute;left:0;top:var(--crop-shift);
 .mic-options,.mic-line{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.mic-options label,.mic-panel label{font-size:12px}.mic-panel{border-top:1px solid var(--line);padding:16px 0}.mic-panel p{font-size:13px;line-height:1.7;margin:10px 0}.mic-line label{display:flex;align-items:center;gap:8px}.mic-line meter{width:100px}.mic-panel .mic-help{font-size:11px;color:var(--muted)}#micTarget{font-weight:600}#micHeard{color:var(--muted);min-height:1.7em}#scoreOnlyMic{width:100%;text-align:center;font-size:13px}body.score-only .mic-panel{display:none!important}
 
 .resume-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 0}.resume-actions>span{font-size:12px;color:var(--muted)}.score-only-controls .resume-actions{padding:0;justify-content:center}.transport{flex-wrap:wrap}
+
+/* Single-line playback. Keep the grand staff fixed, scroll only the ink. */
+body.horizontal{overflow:hidden;overscroll-behavior:none}
+body.horizontal main{display:none}
+#horizontalScore{position:fixed;inset:0;height:100vh;height:100dvh;background:white;overflow:hidden;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.line-window{position:absolute;inset:0;left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));top:max(60px,env(safe-area-inset-top));bottom:max(60px,env(safe-area-inset-bottom));overflow:hidden;pointer-events:none}
+.line-mask{position:absolute;inset:0;z-index:1;clip-path:inset(0 0 0 var(--head-width,0px))}
+.line-track,.line-block,.line-head,.line-staff,.line-measure,.line-cursor{position:absolute;left:0}
+.line-track,.line-measure{will-change:transform}
+.line-staff,.line-head svg{width:100%;overflow:visible}
+.line-head svg,.line-block{height:100%;overflow:visible;display:block}
+.line-block{top:0}
+.line-measure{background:#ffdf793f;border-radius:4px;box-shadow:0 0 0 1px #d5a02773}
+.line-cursor{width:3px;transform:translateX(-50%);background:#0783d4c9;box-shadow:0 0 0 1px #fff7;border-radius:3px}
+.line-cursor:before,.line-cursor:after{content:'';position:absolute;left:50%;transform:translateX(-50%);border:5px solid transparent}
+.line-cursor:before{bottom:100%;border-top:7px solid #0783d4}
+.line-cursor:after{top:100%;border-bottom:7px solid #0783d4}
+#horizontalScore .Fingering{fill:var(--finger-ink)}
+#horizontalScore .Solfege{fill:var(--solfege-ink)}
+#horizontalScore.no-fingers .Fingering,#horizontalScore.no-solfege .Solfege{display:none}
+.horizontal .score-only-count{top:max(12px,env(safe-area-inset-top));transform:translateX(-50%);min-width:54px;font-size:31px;border-radius:14px;padding:4px 12px}
+.horizontal .toast{left:50%;top:12px;bottom:auto}
+.note-overlay{display:block;width:100%;height:auto;position:absolute;top:0;left:0;pointer-events:none;z-index:3}
+body.score-only .score-paper .note-overlay{top:var(--crop-shift)}
+.mic-note-hit{fill:#00884d;stroke:#00884d;stroke-width:12;stroke-linejoin:round}
+#horizontalStart{background:#eef5f0;border-color:#b2c9bb;font-weight:600}
+.score-only-controls{max-height:calc(100dvh - 40px);overflow:auto}
+@media(orientation:landscape) and (max-height:550px){
+  .horizontal .line-window{top:calc(49px + env(safe-area-inset-bottom));bottom:calc(49px + env(safe-area-inset-bottom))}
+  .horizontal .score-only-controls{bottom:max(3px,env(safe-area-inset-bottom));left:max(5px,env(safe-area-inset-left));right:max(5px,env(safe-area-inset-right));margin:auto;transform:none;max-width:none;width:fit-content;max-height:none;overflow:visible;gap:5px;padding:4px 6px;border-radius:11px;font-size:13px;flex-wrap:nowrap}
+  .horizontal .score-only-controls button{min-height:38px;padding:6px 9px;border-radius:7px}
+  .horizontal .score-only-controls small{display:none}
+  .horizontal .score-only-controls .resume-actions,.horizontal #scoreOnlyMic{position:fixed;top:max(3px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);width:max-content;max-width:85vw;background:#243e37ed;border-radius:10px;padding:4px 6px}
+  .horizontal #scoreOnlyMic{font-size:13px;padding:7px 12px;line-height:1.3}
+  .horizontal .score-only-controls:has(.resume-actions:not([hidden])) #scoreOnlyMic,.horizontal:has(#scoreOnlyCount:not([hidden])) #scoreOnlyMic{display:none}
+  .horizontal .score-only-count{top:5px;min-width:44px;font-size:25px}
+  .horizontal .toast{left:auto;right:max(5px,env(safe-area-inset-right));transform:none;font-size:11px;max-width:30%;padding:6px}
+}
+@media(orientation:landscape) and (max-height:550px) and (max-width:740px){
+  .horizontal .score-only-controls{font-size:12px;gap:3px;padding:4px}
+  .horizontal .score-only-controls button{padding:6px 5px}
+}
