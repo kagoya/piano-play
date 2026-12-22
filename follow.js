@@ -78,9 +78,11 @@ export function scorePageCrops(measures,systems=new Map(),gap=.065) {
 }
 
 const middle=s=>(s.y+s.end)/2;
+const landscapeInset=8;
+const previewEnd=s=>s.y+(s.end-s.y)*.75;
 
-// Fit the printed row above and below each possible playing row. Work in
-// full-page coordinates so the score, mic feedback and cursor share a scale.
+// In landscape, fit the entire previous and playing rows. Only the upper
+// three quarters of the next grand staff need to fit for previewing.
 export function fitScorePages(systems,crops,halfHeight,maxHeight=Infinity) {
   const rows=new Map(),heights=new Map();
   for(const [m,s] of systems){
@@ -93,14 +95,16 @@ export function fitScorePages(systems,crops,halfHeight,maxHeight=Infinity) {
     const first=list[0],last=list.at(-1),crop=crops.get(p);
     let reach=0;
     for(const [i,s] of list.entries()){
-      reach=Math.max(reach,middle(s)-(list[i-1]||s).top,(list[i+1]||s).bottom-middle(s));
+      const next=list[i+1];
+      const below=next?Math.max(s.bottom,previewEnd(next)):s.bottom;
+      reach=Math.max(reach,middle(s)-(list[i-1]||s).top,below-middle(s));
     }
     let height=Math.min(maxHeight,halfHeight/reach);
     // Also check both directions at page boundaries. Consecutive pages
     // sometimes have very different spacing between printed rows.
     if(previous){
       const {page,tail,above}=previous,prevHeight=heights.get(page);
-      const distance=Math.max(tail*prevHeight+(first.bottom-crop.top)*height,
+      const distance=Math.max(tail*prevHeight+(previewEnd(first)-crop.top)*height,
         above*prevHeight+(middle(first)-crop.top)*height);
       if(distance>halfHeight){
         const scale=halfHeight/distance;
@@ -242,7 +246,7 @@ export class ScoreFollower {
     const papers=this.root.querySelectorAll('.score-paper');
     const firstImage=papers[0]?.querySelector('img');
     const ratio=(firstImage?.naturalHeight||2600)/(firstImage?.naturalWidth||1839);
-    const heights=this.threeRows?fitScorePages(this.systems,this.crops,h/2-16,w*ratio):new Map();
+    const heights=this.threeRows?fitScorePages(this.systems,this.crops,h/2-landscapeInset,w*ratio):new Map();
     for(const paper of papers){
       const page=Number(paper.parentElement.id.replace('page-','')),crop=this.crops.get(page)||{top:0,span:1};
       const image=paper.querySelector('img');
@@ -278,7 +282,8 @@ export class ScoreFollower {
     }
     box.hidden=false;cursor.hidden=false;cursor.style.left=`${cursorAt(m,time)*100}%`;
     if(follow && ((playing && (changed || !this.wasPlaying)) || force)) {
-      const viewport=window.visualViewport;let visibleTop=(viewport?.offsetTop||0)+16,visibleBottom=(viewport?.offsetTop||0)+(viewport?.height||window.innerHeight)-16;
+      const viewport=window.visualViewport,inset=this.threeRows?landscapeInset:16;
+      let visibleTop=(viewport?.offsetTop||0)+inset,visibleBottom=(viewport?.offsetTop||0)+(viewport?.height||window.innerHeight)-inset;
       const center=(visibleTop+visibleBottom)/2;
       const portrait=this.portrait;
       const toolbar=document.querySelector('.score-toolbar');
