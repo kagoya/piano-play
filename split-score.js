@@ -123,13 +123,16 @@ export class SplitScore {
     this.starts=[null,null];
     for(const panel of this.panels)panel.replaceChildren();
   }
-  open(pages){
+  prepare(pages){
     if(!this.rows){
       if(!this.follower.measures.length||!pages.length)throw missing();
       this.rows=splitRows(this.follower.rows,pages);
       this.visits=this.follower.visits.slice();
       for(let row=this.follower.rows.length;row<this.rows.length;row++)this.visits.push({row,t:Infinity});
     }
+  }
+  open(pages){
+    this.prepare(pages);
     this.follower.stopScroll();
     this.follower.clearEdges();
     this.active=true;
@@ -157,24 +160,24 @@ export class SplitScore {
     }
     this.mode=mode;
   }
+  copyRow(index,prefix='split'){
+    const visit=this.visits[index];
+    const row=this.rows[visit.row],svg=row.svg.cloneNode(true);
+    svg.dataset.visit=index;svg.dataset.row=visit.row;
+    // A repeated system can appear in more than one view at once.
+    for(const clip of svg.querySelectorAll('clipPath[id]')){
+      const id=clip.id;clip.id=prefix+'-'+index+'-'+id;
+      for(const glyph of svg.querySelectorAll('[clip-path]')){
+        if(glyph.getAttribute('clip-path')==='url(#'+id+')')glyph.setAttribute('clip-path','url(#'+clip.id+')');
+      }
+    }
+    return svg;
+  }
   showHalf(side,start,stop){
     const panel=this.panels[side];
     const count=start==null?0:Math.min(stop-start,this.size);
     if(this.starts[side]===start&&panel.childElementCount===count)return;
-    const items=[];
-    for(let i=0;i<count;i++){
-      const visit=this.visits[start+i];
-      const row=this.rows[visit.row],svg=row.svg.cloneNode(true);
-      svg.dataset.visit=start+i;svg.dataset.row=visit.row;
-      // A repeated system can appear in both halves at once.
-      for(const clip of svg.querySelectorAll('clipPath[id]')){
-        const id=clip.id;clip.id='split-'+(start+i)+'-'+id;
-        for(const glyph of svg.querySelectorAll('[clip-path]')){
-          if(glyph.getAttribute('clip-path')==='url(#'+id+')')glyph.setAttribute('clip-path','url(#'+clip.id+')');
-        }
-      }
-      items.push(svg);
-    }
+    const items=Array.from({length:count},(_,i)=>this.copyRow(start+i));
     panel.replaceChildren(...items);
     this.starts[side]=start;
   }

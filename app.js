@@ -6,6 +6,7 @@ import { readMeasureTiming } from './count-in.js';
 import { ScoreOnlyMode } from './score-mode.js';
 import { HorizontalScore } from './horizontal.js';
 import { SplitScore } from './split-score.js';
+import { setupFaceReader } from './face-reader.js';
 import { NoteFeedback, writtenNotes, practiceNotes } from './note-feedback.js';
 import {noteName} from './mic-wait.js';
 import {MicStaff} from './mic-staff.js';
@@ -115,6 +116,7 @@ async function getJSON(path) {
   return jsonAsset(match[1]);
 }
 const annotations=new AnnotationView({buttons:{fingers:[$('showFingers'),$('scoreOnlyFingers')],solfege:[$('showSolfege'),$('scoreOnlySolfege')]},colors:{fingers:[$('fingerColor')],solfege:[$('solfegeColor')]},read:store.get,save:store.set,makeURL:blobURL,onChange:view=>{horizontal.annotate(view);split.annotate(view);},onError:e=>toast(e.message)});
+setupFaceReader({player,follower,annotations,split,store});
 let objectURLs = [];
 function revokeURLs() { for (const url of objectURLs) URL.revokeObjectURL(url); objectURLs = []; }
 function blobURL(blob) { const url = URL.createObjectURL(blob); objectURLs.push(url); return url; }
@@ -144,6 +146,7 @@ function updateFavorite() { const on = selected && favorites.has(selected.id); $
 async function selectSong(song) {
   scoreMode.exit();feedback.clear();horizontal.load([],[]);split.clear();
   $('horizontalStart').disabled=true;
+  $('faceOpen').disabled=$('faceQuick').disabled=true;
   const id = ++requestId; player.pause(); ready = false; annotations.clear(); follower.clear(); selected = song; store.set('lastSong', song.id); showLibrary(false); renderList(); updateFavorite();
   $('play').disabled = true; $('status').textContent = '読み込み中'; $('songTitle').textContent = song.title; $('songNumber').textContent = `${scoreNumber(song)} / MY PIANO COLLECTION`;
   $('reviewNotice').hidden=!['pending','inferred'].includes(song.reviewStatus);
@@ -258,6 +261,7 @@ function updateTransport() {
   updateMeter();
   scoreMode.sync();$('scoreOnlyStart').disabled=!ready;$('scoreOnly').disabled=!ready;
   $('horizontalStart').disabled=!ready||!horizontal.available;
+  $('faceOpen').disabled=$('faceQuick').disabled=!ready;
   setText('horizontalStart',player.playing?'横スクロールに切替':player.waitMode?'横スクロールで練習':'横スクロールで再生');
   $('countInPanel').hidden=!counting;
   if(counting){
@@ -427,9 +431,9 @@ const prepareShell=(async()=>{
     const existing = await navigator.serviceWorker.getRegistration('./');
     if (!existing?.active || existing.active.scriptURL!==new URL('./sw.js',import.meta.url).href) await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
     else existing.update().catch(()=>{});
-    await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),25000))]);
-    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v30');
-    for(const file of ['index.html','app.js','library.js','player.js','mic-wait.js','mic-staff.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','annotations.js','horizontal.js','split-score.js','note-feedback.js','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリとピアノ音源の保存データが不足しています。オンラインで開き直してください。');
+    await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),120000))]);
+    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v31');
+    for(const file of ['index.html','app.js','library.js','player.js','mic-wait.js','mic-staff.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','annotations.js','horizontal.js','split-score.js','note-feedback.js','face-signal.js','face-camera.js','face-reader.js','face-worker.js','mp-vision.js','mp-wasm.js','mp-vision.wasm','face_landmarker.task','MEDIAPIPE_LICENSE.txt','MEDIAPIPE_NOTICE.txt','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリ・音源・顔認識用のファイルが不足しています。オンラインで開き直してください。');
     offlineShellReady=true;const info=await metadata();if(info)$('storageState').textContent=`${info.songs.length}曲 保存済み · PCなしで使えます`;
     $('offlineHint').textContent='アプリ本体の保存は完了しています。保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';
   }catch(e){$('offlineHint').textContent=e.message;$('storageState').textContent='オフライン準備が未完了です';}
