@@ -104,7 +104,7 @@ export class WaitClock{
 export class LivePitchTracker{
   constructor(){this.tones=new Map();this.pitches=[];}
   clear(){this.tones.clear();this.previous=null;if(this.pitches.length)this.pitches=[];}
-  update(sources,peaks,now,floor){
+  update(sources,peaks,now,floor,feedback){
     const strongest=Math.max(floor,...peaks.values());
     const at=p=>peaks.get(p)??-Infinity;
     const roots=[];
@@ -149,6 +149,17 @@ export class LivePitchTracker{
       else if(tone.on)audible.push(p);
     }
     audible.sort((a,b)=>this.tones.get(b).db-this.tones.get(a).db);
+    // The small staff normally follows the independent pitch estimate.
+    // Once a bass attack is confirmed, label its ringing second partial
+    // with the played pitch. Leave unrelated and unmatched notes visible.
+    for(const p of feedback?.bass||[]){
+      const index=audible.indexOf(p+12);
+      if(index<0)continue;
+      audible.splice(index,1);
+      if(!audible.includes(p))audible.unshift(p);
+      if(feedback.pitches.includes(p+24)&&at(p+24)>=strongest-16&&!audible.includes(p+24))
+        audible.unshift(p+24);
+    }
     const next=audible.slice(0,8).sort((a,b)=>a-b);
     if(next.length!==this.pitches.length||next.some((p,i)=>p!==this.pitches[i]))this.pitches=next;
   }
@@ -285,7 +296,8 @@ export class MicrophonePractice{
     }
     const old=this.feedback;
     if(old?.target===target&&old.complete===complete&&old.pitches.length===pitches.length&&old.pitches.every((p,i)=>p===pitches[i]))return;
-    this.feedback={target,pitches,notes:target.notes.filter(n=>this.matcher.hits.has(n[2])),complete,until:now+.55};
+    const bass=pitches.filter(p=>this.input.bassAttacks.get(p)?.seen===now);
+    this.feedback={target,pitches,bass,notes:target.notes.filter(n=>this.matcher.hits.has(n[2])),complete,until:now+.55};
   }
   countInState(){
     const p=this.plan,now=this.player.ctx.currentTime;if(!p||now>=this.start)return null;
@@ -309,7 +321,6 @@ export class MicrophonePractice{
     // eligible immediately, including after a whole note played briefly.
     if(target!==this.armedTarget){this.matcher.arm(target,now);this.armedTarget=target;}
     const matched=this.matcher.feed(levels,now,frame);
-    this.monitor.update(sources,peaks,now,this.floor);
     if(this.feedback?.complete&&now>this.feedback.until)this.feedback=null;
     if(target){
       this.status=now<this.readyAt?'マイクを準備中':this.position()<target.t-.002?'次の音を弾いてください':'この音を弾くまで待っています';
@@ -329,6 +340,7 @@ export class MicrophonePractice{
         }
       }
     }else this.status='次の音へ進んでいます';
+    this.monitor.update(sources,peaks,now,this.floor,this.feedback);
     this.updateHeld(now);
     if(this.position()>=p.end-.002){
       if(p.loopStart!==null){p.base=p.loopStart;this.begin(false);}

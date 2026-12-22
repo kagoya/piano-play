@@ -1,11 +1,20 @@
 // In addition to the independent pitch estimate, inspect the expected
 // fundamentals. A quiet bass can have louder second and third partials.
-// The partials can support a fundamental, but can never replace it.
+// Verify weak fundamentals from the attack before following their partials.
 const hz=p=>440*2**((p-69)/12);
 const level=(a,i)=>Math.max(-120,a[i]??-Infinity);
 // Brightening only the even partials, for instance, can be an octave
 // played by the other hand over a still ringing bass note.
 const independent=orders=>orders.length>=2&&![2,3].some(k=>orders.every(h=>h%k===0));
+function sharedPartial(p,n,keys){
+  const freq=hz(p)*n;
+  return keys.some(q=>{
+    if(p===q)return false;
+    const other=hz(q);
+    return Math.abs(freq-other*Math.round(freq/other))<Math.max(10,freq*.015)||
+      Math.abs(freq-other)<other*.06;
+  });
+}
 
 // Adjust the analysis threshold, never the audio output. Staying in dB
 // keeps the original attack slope and the level difference between keys.
@@ -97,6 +106,7 @@ export class PianoInput {
     this.scale=size/rate;
     this.frames=[];
     this.strikes=new Map();
+    this.bassAttacks=new Map();
     this.sounding=new Map();
     this.after=-Infinity;
     this.soundStart=null;
@@ -106,6 +116,7 @@ export class PianoInput {
     // attack in the next chord, even when their pitches are different.
     this.after=now;
     this.strikes.clear();
+    this.bassAttacks.clear();
   }
   // A strike belongs to one score event. Track the resonance by pitch
   // even while the next targets belong to the other hand.
@@ -178,6 +189,36 @@ export class PianoInput {
     }
     return independent(bright)||renewed.length>=3&&independent(renewed);
   }
+  // A phone recording can leave only a short rise at the fundamental.
+  // Require that rise, an independent odd partial and a strong second
+  // partial together. Never count a written octave as the lower key.
+  followBass(p,keys,peaks,db,partials,rise,now,loud,floor){
+    const octave=peaks.get(p+12);
+    if(keys.length<2||keys.includes(p+12)||this.sounding.has(p+12)||
+        octave===undefined||octave<Math.max(floor+16,loud-19))return false;
+    const last=this.bassAttacks.get(p);
+    if(last&&now-last.start<.24&&now-last.seen<.075&&octave>=last.peak-18){
+      last.seen=now;last.peak=Math.max(last.peak,octave);
+      return true;
+    }
+    if(sharedPartial(p,2,keys)||rise[1]<13||rise[0]<5||partials[0]>octave-17)return false;
+    // Pitch tuning and the FFT grid can put a partial between bins.
+    const bin=hz(p)*this.scale;
+    const nearby=n=>{
+      const i=Math.round(n*bin);
+      return Math.max(level(db,i-1),partials[n-1],level(db,i+1));
+    };
+    if(nearby(1)<Math.max(floor-10,loud-47))return false;
+    // If the low register is already clear, don't reinterpret a higher
+    // key as a filtered bass. The octave's own harmonics are not proof.
+    if(keys.some(q=>q!==p&&q<60&&peaks.get(q)>=loud-15))return false;
+    const minimum=Math.max(floor+2,loud-36,nearby(6)-12);
+    const corroborated=[3,5].some(n=>nearby(n)>=minimum&&
+      rise[n-1]>=5&&!sharedPartial(p,n,keys));
+    if(!corroborated||!this.restruck(p,partials,rise,now,floor))return false;
+    this.bassAttacks.set(p,{start:now,seen:now,peak:octave});
+    return true;
+  }
   listen(db,peaks,sources,target,now,floor,hand='both') {
     const levels=new Map(),onsets=new Set(),settle=new Map();
     const history=this.frames;
@@ -196,9 +237,10 @@ export class PianoInput {
     for(const [p,strike] of this.strikes){
       if(now-strike.last>.065&&(strike.last!==previous||now-strike.last>.28))this.strikes.delete(p);
     }
-    for(const p of target?.pitches||[]){
-      const fundamental=peaks.get(p),freq=hz(p)*this.scale;
-      if(fundamental===undefined)continue;
+    const keys=target?.pitches||[];
+    for(const p of keys){
+      const bass=p<=59,fundamental=peaks.get(p),freq=hz(p)*this.scale;
+      if(fundamental===undefined&&!(bass&&peaks.has(p+12)))continue;
       const partials=[],rise=[];
       for(let h=1;h<=6;h++){
         const bin=Math.round(freq*h);
@@ -207,7 +249,23 @@ export class PianoInput {
         for(const frame of history)if(frame.t>=this.after&&frame.t<=now-.025&&(frame.t>=now-.145||frame.t===previous)&&bin<frame.db.length)low=Math.min(low,level(frame.db,bin));
         partials.push(value);rise.push(value-low);
       }
-      const bass=p<=59;
+      if(bass&&this.followBass(p,keys,peaks,db,partials,rise,now,loud,floor)){
+        const attack=this.bassAttacks.get(p),octave=peaks.get(p+12);
+        if(attack.start===now)onsets.add(p);
+        levels.set(p,10**(octave/20));settle.set(p,.055);
+        strongest=Math.max(strongest,octave);
+        continue;
+      }
+      if(fundamental===undefined)continue;
+      if(bass&&keys.length>1&&fundamental<loud-18){
+        // A soft thump underneath another key can look like a low
+        // fundamental. Only unshared harmonics can support that key.
+        const otherBass=keys.some(q=>q!==p&&q<60&&peaks.get(q)>=loud-15);
+        const ambiguous=otherBass&&(fundamental<floor+5||peaks.get(p+12)>fundamental+12||
+          peaks.get(p+24)>loud-10);
+        if(![2,3,4,5,6].some(n=>!sharedPartial(p,n,keys)&&partials[n-1]>loud-24&&
+           (n%2||!ambiguous)))continue;
+      }
       const support=partials.slice(1).filter(a=>a>=Math.max(floor+4,loud-31)).length;
       const weakBass=bass&&(support>=2 || support>0 && partials[2]>fundamental+4 && fundamental>=floor+5);
       if(fundamental<loud-(weakBass?43:26))continue;
@@ -221,7 +279,14 @@ export class PianoInput {
       // single key. A strong peak by itself can't override a lower note
       // with its own harmonic series and no distinct upper partial.
       // Don't veto the upper key because of a previous, still ringing note.
-      if(!this.sounding.has(p-12)&&!sources.has(p)&&sources.has(p-12)&&peaks.get(p-12)>=fundamental-9&&
+      // A prominent melody can coincide with a weak bass's fourth
+      // partial. It must have a fresh attack and upper partials of its own.
+      const distinct=!bass&&(this.bassAttacks.get(p-24)?.seen===now||hand==='right')&&
+        (this.strikes.has(p)||rise[0]>=14&&fundamental>=peaks.get(p-12)+5)&&
+        fundamental>=loud-5&&fundamental>=peaks.get(p-12)-4&&
+        Math.max(partials[1],peaks.get(p+12)??-Infinity)>=fundamental-33&&
+        Math.max(partials[2],peaks.get(p+19)??-Infinity)>=fundamental-35;
+      if(!distinct&&!this.sounding.has(p-12)&&!sources.has(p)&&sources.has(p-12)&&peaks.get(p-12)>=fundamental-9&&
          (peaks.has(p+7)||peaks.has(p+16))&&(peaks.get(p+12)??-Infinity)<fundamental-17)continue;
       if(!sources.has(p)&&fundamental<loud-6){
         if(!weakBass)continue;
