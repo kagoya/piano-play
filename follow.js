@@ -46,22 +46,33 @@ export function scoreSystemBounds(measures,annotations=new Map()) {
       if(!Number.isFinite(b.top)||!Number.isFinite(b.bottom)||b.bottom<b.top)continue;
       let best=null,distance=Infinity;
       for(const s of systems){const d=Math.max(s.y-b.bottom,b.top-s.end,0);if(d<distance){best=s;distance=d;}}
-      if(best){best.top=Math.min(best.top,Math.max(0,b.top-.008));best.bottom=Math.max(best.bottom,Math.min(1,b.bottom+.008));}
+      if(!best)continue;
+      // The image can contain a staff with no playback visit. Preserve
+      // its labels in the page crop without enlarging a different row.
+      const bounds=distance>best.end-best.y
+        ? (best.untracked??={top:1,bottom:0}) : best;
+      bounds.top=Math.min(bounds.top,Math.max(0,b.top-.008));
+      bounds.bottom=Math.max(bounds.bottom,Math.min(1,b.bottom+.008));
     }
   }
   return result;
 }
 
 export function followScrollDelta(top,bottom,visibleTop,visibleBottom) {
-  if(top>=visibleTop&&bottom<=visibleBottom)return 0;
-  // Keep the complete annotated system visible whenever it fits the viewport.
-  if(bottom-top<=visibleBottom-visibleTop)return top<visibleTop?top-visibleTop:bottom-visibleBottom;
-  return top-visibleTop;
+  // Read down through the upper half. When more room is available above
+  // than below, bring the whole annotated system up and expose the next rows.
+  const above=top-visibleTop,below=visibleBottom-bottom;
+  return above<0||above>below ? above : 0;
 }
 
 export function scorePageCrops(measures,systems=new Map()) {
   const pages=new Map();
-  for(const m of measures){const old=pages.get(m.page)||{top:1,bottom:0},s=systems.get(m);old.top=Math.min(old.top,s?.top??m.y);old.bottom=Math.max(old.bottom,s?.bottom??m.y+m.h);pages.set(m.page,old);}
+  for(const m of measures){
+    const old=pages.get(m.page)||{top:1,bottom:0},s=systems.get(m);
+    old.top=Math.min(old.top,s?.top??m.y,s?.untracked?.top??1);
+    old.bottom=Math.max(old.bottom,s?.bottom??m.y+m.h,s?.untracked?.bottom??0);
+    pages.set(m.page,old);
+  }
   const first=Math.min(...pages.keys());
   for(const [page,crop] of pages){crop.top=page===first?0:Math.max(0,crop.top-.065);crop.bottom=Math.min(1,crop.bottom+.065);crop.span=crop.bottom-crop.top;}
   return pages;
@@ -69,9 +80,16 @@ export function scorePageCrops(measures,systems=new Map()) {
 
 export class ScoreFollower {
   constructor(root, label, notice, button) {
-    Object.assign(this,{root,label,notice,button,measures:[],overlays:new Map(),crops:new Map(),continuous:false,index:-1,wasPlaying:false});
+    Object.assign(this,{root,label,notice,button,measures:[],overlays:new Map(),crops:new Map(),continuous:false,index:-1,wasPlaying:false,tail:0});
+  }
+  setTail(height) {
+    if(this.tail===height)return;
+    this.tail=height;
+    if(height)this.root.style.setProperty('--follow-tail',height+'px');
+    else this.root.style.removeProperty('--follow-tail');
   }
   clear() {
+    this.setTail(0);
     for (const {box,cursor} of this.overlays.values()) { box.remove();cursor.remove(); }
     this.overlays.clear();this.measures=[];this.systems=new Map();this.index=-1;this.wasPlaying=false;
     this.label.textContent='';this.notice.hidden=true;
@@ -92,6 +110,7 @@ export class ScoreFollower {
     this.update(0,false,false);
   }
   setContinuous(on) {
+    this.setTail(0);
     this.continuous=on;this.crops=scorePageCrops(this.measures,this.systems);this.index=-1;
     for(const paper of this.root.querySelectorAll('.score-paper')){
       const page=Number(paper.parentElement.id.replace('page-','')),crop=this.crops.get(page)||{top:0,span:1};
@@ -108,8 +127,10 @@ export class ScoreFollower {
     }
   }
   update(time,playing,follow,force=false) {
+    if(!follow&&this.tail)this.setTail(0);
     if(!this.measures.length)return;
     const i=visitAt(this.measures,time),m=this.measures[i],changed=i!==this.index;
+    const newSystem=changed&&this.systems.get(this.measures[this.index])!==this.systems.get(m);
     const {box,cursor}=this.overlays.get(m.page);
     if(changed) {
       const crop=this.continuous?this.crops.get(m.page):null,top=crop?(m.y-crop.top)/crop.span:m.y,height=crop?m.h/crop.span:m.h;
@@ -124,8 +145,8 @@ export class ScoreFollower {
       const paper=box.parentElement.getBoundingClientRect(),crop=this.continuous?this.crops.get(m.page):{top:0,span:1},system=this.systems.get(m);
       const top=paper.top+(system.top-crop.top)/crop.span*paper.height,bottom=paper.top+(system.bottom-crop.top)/crop.span*paper.height;
       const viewport=window.visualViewport;let visibleTop=(viewport?.offsetTop||0)+16,visibleBottom=(viewport?.offsetTop||0)+(viewport?.height||window.innerHeight)-16;
-      const toolbar=document.querySelector('.score-toolbar')?.getBoundingClientRect();
-      if(toolbar&&toolbar.height&&toolbar.top<=visibleTop&&toolbar.bottom>visibleTop)visibleTop=toolbar.bottom+16;
+      const toolbar=document.querySelector('.score-toolbar');
+      if(toolbar?.offsetHeight&&getComputedStyle(toolbar).position==='sticky')visibleTop+=toolbar.offsetHeight;
       if(this.continuous){
         for(const id of ['micBadge','liveStaff']){
           const mic=document.getElementById(id)?.getBoundingClientRect();
@@ -136,8 +157,16 @@ export class ScoreFollower {
         const rect=document.getElementById(id)?.getBoundingClientRect();
         if(rect?.height&&rect.top>visibleTop&&rect.top<visibleBottom)visibleBottom=rect.top-16;
       }
-      const delta=followScrollDelta(top,bottom,visibleTop,visibleBottom);
-      if(Math.abs(delta)>1)window.scrollTo({top:window.scrollY+delta,behavior:'auto'});
+      // A measure change within one row should not undo a manual adjustment.
+      if(newSystem||!this.wasPlaying||force||top<visibleTop-1||bottom>visibleBottom+1){
+        const delta=followScrollDelta(top,bottom,visibleTop,visibleBottom);
+        const y=Math.max(0,window.scrollY+delta);
+        // Cropped pages can end immediately after the last staff. Add only
+        // enough scrolling room to reach the same reading position there.
+        const end=this.root.getBoundingClientRect().bottom-this.tail;
+        this.setTail(Math.max(0,Math.ceil(window.innerHeight+delta-end)));
+        if(Math.abs(delta)>1)window.scrollTo({top:y,behavior:'auto'});
+      }
       document.getElementById('pageSelect').value=String(m.page);
     }
     if (follow && (playing || force)) {
