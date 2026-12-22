@@ -24,7 +24,7 @@ export class PianoPlayer extends EventTarget {
     this.playing = false; this.base = 0; this.anchor = 0; this.voices = new Set(); this.volume = .7; this.muted = [false, false]; this.generation = 0;
     this.samples = new PianoSamples();
     this.countInBars=0;this.countPlan=null;this.measureTiming=[];this.measureVisits=[];
-    this.waitMode=false;this.waitPractice=new MicrophonePractice(this);
+    this.waitMode=false;this.waitPractice=new MicrophonePractice(this);this.testing=false;
   }
   signal(type) { this.dispatchEvent(new Event(type)); }
   load(data,measureTiming=[],practiceNotes=data.notes) {
@@ -67,7 +67,7 @@ export class PianoPlayer extends EventTarget {
     const voice={source};this.voices.add(voice);source.onended=()=>{this.voices.delete(voice);source.disconnect();};source.start(when);
   }
   ensureAudio() {
-    if (this.ctx) return;
+    if (this.ctx&&this.ctx.state!=='closed') return;
     const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
     if (!AC) throw new Error('このブラウザでは音声再生に対応していません。Safariの最新版でお試しください。');
     this.ctx = new AC({ latencyHint: 'interactive' });
@@ -75,20 +75,72 @@ export class PianoPlayer extends EventTarget {
     this.master = this.ctx.createGain(); this.master.gain.value = this.volume * .6; this.master.connect(compressor);
     this.hands = [this.ctx.createGain(), this.ctx.createGain()];
     this.hands.forEach((g, i) => { g.gain.value = this.muted[i] ? 0 : 1; g.connect(this.master); });
-    this.ctx.addEventListener('statechange', () => {
-      if (this.playing && ['suspended', 'interrupted', 'closed'].includes(this.ctx.state)) { this.pause(); this.signal('interrupted'); }
+    const ctx=this.ctx;
+    ctx.addEventListener('statechange', () => {
+      if (ctx!==this.ctx||(!this.playing&&!this.testing)||!['suspended','interrupted','closed'].includes(ctx.state))return;
+      if(this.waitMode)this.micFailed('マイク入力が中断されました。もう一度開始してください。');
+      else{this.pause();this.signal('interrupted');}
     });
   }
-  async play() {
-    if (this.playing || !this.notes.length) return;
-    this.ensureAudio(); const gen = ++this.generation; await this.ctx.resume();
-    if (gen !== this.generation) return;
+  discardAudio(){
+    const old=this.ctx;this.ctx=null;this.master=null;this.hands=null;this.clickBuffers=null;
+    if(old&&old.state!=='closed')old.close?.()?.catch(()=>{});
+  }
+  micFailed(message){
+    this.pause();this.discardAudio();this.waitPractice.problem=message;
+    this.signal('micerror');this.signal('change');
+  }
+  async connectMic(gen,standard){
+    const ctx=this.ctx;
+    // Start both requests inside the tap handler. A permission prompt can
+    // interrupt the audio session, so verify the context after it returns.
+    ctx.resume().catch(()=>{});
+    let timeout;
+    try{
+      if(!await this.waitPractice.open(gen,standard))return false;
+      if(ctx.state!=='running'){
+        await Promise.race([ctx.resume(),new Promise((_,reject)=>{
+          timeout=setTimeout(()=>reject(Error('音声の開始がタイムアウトしました。再接続してください。')),3500);
+        })]);
+      }
+      if(gen!==this.generation)return false;
+      if(ctx.state!=='running')throw Error('音声を開始できません。再接続してください。');
+      return true;
+    }catch(e){
+      if(gen!==this.generation)return false;
+      this.micFailed(e.message);throw e;
+    }finally{clearTimeout(timeout);}
+  }
+  async testMic(standard=false){
+    if(this.playing||this.testing||!this.waitMode||this.waitPractice.pending)return;
+    this.ensureAudio();const gen=++this.generation;
+    if(!await this.connectMic(gen,standard)||gen!==this.generation)return;
+    this.testing=true;this.waitPractice.status='マイクテスト中';
+    this.testTimer=setTimeout(()=>{if(this.testing&&this.generation===gen)this.pause();},20000);
+    const frame=()=>{
+      if(!this.testing||gen!==this.generation)return;
+      this.waitPractice.sample();this.signal('meter');
+      this.raf=requestAnimationFrame(frame);
+    };
+    this.signal('change');frame();
+  }
+  async reconnectMic(){
+    const practicing=this.playing;
+    this.pause();this.discardAudio();
+    if(practicing)return this.play(true);
+    return this.testMic(true);
+  }
+  async play(standard=false) {
+    if (this.playing || !this.notes.length || this.waitPractice.pending) return;
+    if(this.waitMode&&!practiceTargets(this.practiceNotes,this.waitPractice.hand).length)throw Error('選んだ手の音符がありません。練習する手を変更してください。');
+    this.ensureAudio(); const gen = ++this.generation;
     if(this.waitMode){
-      if(!practiceTargets(this.practiceNotes,this.waitPractice.hand).length)throw Error('選んだ手の音符がありません。練習する手を変更してください。');
-      if(!await this.waitPractice.open(gen))return;
-      try{await this.ctx.resume();if(gen!==this.generation)return;if(this.ctx.state!=='running')throw Error('音声を開始できません。もう一度開始してください。');}
-      catch(e){this.waitPractice.close();throw e;}
+      if(this.testing){
+        this.testing=false;clearTimeout(this.testTimer);cancelAnimationFrame(this.raf);
+      }else if(!await this.connectMic(gen,standard)||gen!==this.generation)return;
     }else{
+    await this.ctx.resume();
+    if (gen !== this.generation) return;
     this.signal('loading');
     await this.samples.prepare(this.ctx, this.notes);
     if (gen !== this.generation) return;
@@ -161,7 +213,8 @@ export class PianoPlayer extends EventTarget {
   }
   pause() {
     if (this.playing) this.base = this.position;
-    this.playing = false; this.waitPractice.close();this.countPlan=null;this.generation++; clearInterval(this.timer); cancelAnimationFrame(this.raf); this.stopVoices(); this.signal('change');
+    this.playing = false;this.testing=false;clearTimeout(this.testTimer);
+    this.waitPractice.close();this.countPlan=null;this.generation++; clearInterval(this.timer); cancelAnimationFrame(this.raf); this.stopVoices(); this.signal('change');
   }
   reanchor(position) {
     const counting=!!this.countInState;

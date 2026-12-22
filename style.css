@@ -72,6 +72,31 @@ body.score-only .score-paper .note-overlay{top:var(--crop-shift)}
 .mic-note-hit{fill:#00884d;stroke:#00884d;stroke-width:12;stroke-linejoin:round}
 .mic-note-held{fill:#00884d;stroke:#00884d;stroke-width:6;stroke-linejoin:round}
 #horizontalStart{background:#eef5f0;border-color:#b2c9bb;font-weight:600}
+.mic-tools{margin-bottom:10px}
+.mic-tools small{font-size:10px;color:var(--muted);margin-left:auto}
+.mic-monitor{display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:10px;background:#f2f6ef;min-height:44px;font-size:12px;font-weight:600;max-width:100%}
+#inputState{min-width:6em}
+#inputDb{color:#466257;text-align:right;min-width:4.2em;font-variant-numeric:tabular-nums}
+.level-track{position:relative;display:inline-block;flex:0 1 auto;width:clamp(90px,18vw,215px);height:12px;background:#d7e0d5;border-radius:4px;overflow:hidden}
+.level-track meter{position:absolute;width:100%;height:100%;opacity:0}
+.level-bar{display:block;height:100%;background:#108358;transform-origin:left;transform:scaleX(var(--input-level,0))}
+.mic-tools button{min-height:44px;font-size:12px}
+#micTest{border-color:#9cb6a4;background:#f8fbf6}
+#micAdvice{color:#4e655a;font-size:12px}
+#micPanel.problem #micAdvice,#micPanel.problem #inputState{color:#983a21}
+#micPanel.problem #micRetry{border-color:#b6725c}
+#micBadge{display:none}
+body.score-only #micBadge{display:flex;align-items:center;justify-content:center;gap:8px;position:fixed;z-index:49;left:max(8px,env(safe-area-inset-left));top:max(6px,env(safe-area-inset-top));font-size:12px;min-height:32px;padding:6px 10px;color:white;background:#243e37ed;border-radius:10px;pointer-events:none}
+#followInput{font-size:11px;display:flex;align-items:center;gap:7px;margin-top:4px}
+#micBadge .level-track,#followInput .level-track{width:76px;background:#ffffff40;height:9px}
+#micBadge .level-bar,#followInput .level-bar{background:#68edaa}
+#micBadge.problem{padding:2px 3px 2px 10px;background:#813f2b}
+#micBadge.problem .level-track{display:none}
+#badgeRetry{padding:5px 10px;min-height:36px;pointer-events:auto;background:white;color:var(--ink);border-radius:8px;font-weight:600}
+body.score-only:not(.horizontal) #scoreOnlyControls[hidden]+#micBadge:not(.problem){padding:0;min-height:0;top:max(2px,env(safe-area-inset-top))}
+body.score-only:not(.horizontal) #scoreOnlyControls[hidden]+#micBadge:not(.problem) #badgeState{display:none}
+body.score-only:not(.horizontal) #scoreOnlyControls[hidden]+#micBadge:not(.problem) .level-track{height:5px}
+body.score-only .toast{z-index:55}
 .score-only-controls{max-height:calc(100dvh - 40px);overflow:auto}
 @media(orientation:landscape) and (max-height:550px){
   .horizontal .line-window{top:calc(49px + env(safe-area-inset-bottom));bottom:calc(49px + env(safe-area-inset-bottom))}
@@ -79,7 +104,9 @@ body.score-only .score-paper .note-overlay{top:var(--crop-shift)}
   .horizontal .score-only-controls button{min-height:38px;padding:6px 9px;border-radius:7px}
   .horizontal .score-only-controls small{display:none}
   .horizontal .score-only-controls .resume-actions,.horizontal #scoreOnlyMic{position:fixed;top:max(3px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);width:max-content;max-width:85vw;background:#243e37ed;border-radius:10px;padding:4px 6px}
-  .horizontal #scoreOnlyMic{font-size:13px;padding:7px 12px;line-height:1.3}
+  .horizontal #scoreOnlyMic{font-size:13px;padding:7px 12px;line-height:1.3;max-width:calc(100vw - 2 * max(175px,145px + env(safe-area-inset-left)))}
+  .horizontal #micBadge{top:max(3px,env(safe-area-inset-top));font-size:11px;gap:6px}
+  .horizontal #micBadge .level-track{width:60px}
   .horizontal .score-only-controls:has(.resume-actions:not([hidden])) #scoreOnlyMic,.horizontal:has(#scoreOnlyCount:not([hidden])) #scoreOnlyMic{display:none}
   .horizontal .score-only-count{top:5px;min-width:44px;font-size:25px}
   .horizontal .toast{left:auto;right:max(5px,env(safe-area-inset-right));transform:none;font-size:11px;max-width:30%;padding:6px}

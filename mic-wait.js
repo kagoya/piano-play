@@ -95,26 +95,86 @@ export class WaitClock{
 }
 
 export class MicrophonePractice{
-  constructor(player){this.player=player;this.hand='both';this.floor=-72;this.status='停止中';this.level=0;this.detected=[];this.heldNotes=[];}
-  async open(generation){
+  constructor(player){this.player=player;this.hand='both';this.floor=-72;this.status='停止中';this.level=0;this.db=-Infinity;this.detected=[];this.heldNotes=[];this.pending=false;}
+  async open(generation,standard=false){
     const p=this.player;
     if(!navigator.mediaDevices?.getUserMedia)throw Error('マイク入力に対応したSafariで、HTTPSのアプリを開いてください。');
-    this.status='マイクの許可を待っています';p.signal('change');
+    this.pending=true;this.problem='';this.status='マイクの許可を待っています';p.signal('change');
     let stream;
-    try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false},video:false});}
-    catch(e){this.status='停止中';throw Error(e.name==='NotAllowedError'?'マイクが許可されていません。Safariのサイト設定でマイクを許可してください。':e.name==='NotFoundError'?'マイクが見つかりません。接続を確認してください。':'マイクを開始できませんでした。ほかの録音アプリを閉じて、もう一度お試しください。');}
+    const request=audio=>navigator.mediaDevices.getUserMedia({audio,video:false});
+    try{
+      try{stream=await request(standard?true:{echoCancellation:false,noiseSuppression:false,autoGainControl:false});}
+      catch(e){
+        if(generation!==p.generation)return false;
+        if(standard||!['OverconstrainedError','NotReadableError'].includes(e.name))throw e;
+        stream=await request(true);
+      }
+    }catch(e){
+      if(generation!==p.generation)return false;
+      throw Error(e.name==='NotAllowedError'?'マイクの使用が許可されていません。端末やブラウザのマイク設定を確認してください。':e.name==='NotFoundError'?'マイクが見つかりません。接続を確認してください。':'マイクを開始できませんでした。ほかの録音アプリを閉じて、もう一度お試しください。');
+    }finally{if(generation===p.generation)this.pending=false;}
     if(generation!==p.generation){stream.getTracks().forEach(t=>t.stop());return false;}
     this.stream=stream;
     try{
+      this.track=stream.getAudioTracks()[0];
+      if(stream.active===false||this.track?.readyState==='ended')throw Error('マイクの接続が切れました。再接続してください。');
       this.source=p.ctx.createMediaStreamSource(stream);this.analyser=p.ctx.createAnalyser();
       this.analyser.fftSize=p.ctx.sampleRate>64000?16384:8192;this.analyser.smoothingTimeConstant=0;
       this.input=new PianoInput(p.ctx.sampleRate,this.analyser.fftSize);
-      this.source.connect(this.analyser); // Never connect microphone audio to speakers.
-      this.spectrum=new Float32Array(this.analyser.frequencyBinCount);this.wave=new Float32Array(2048);
-      for(const track of stream.getAudioTracks())track.addEventListener('ended',()=>{if(this.stream===stream){p.pause();p.signal('interrupted');}});
+      this.source.connect(this.analyser);
+      // Keep the graph rendering even without piano playback. The mic
+      // branch has zero gain before it reaches the audio destination.
+      if(this.analyser.connect){
+        this.sink=p.ctx.createGain();this.sink.gain.value=0;
+        this.analyser.connect(this.sink);this.sink.connect(p.ctx.destination);
+      }
+      this.spectrum=new Float32Array(this.analyser.frequencyBinCount);
+      this.wave=new Float32Array(this.analyser.fftSize);
+      this.lastAudio=p.ctx.currentTime;this.clockAt=this.signalAt=this.peakAt=performance.now();
+      this.inputState='接続中';
+      this.track?.addEventListener('ended',()=>{
+        if(this.stream===stream)p.micFailed('マイクの接続が切れました。もう一度開始してください。');
+      });
       return true;
     }catch(e){this.close();throw e;}
   }
+  // Read the same input used by the note detector, including during
+  // count-in and testing. The display scale never changes pitch matching.
+  sample(){
+    const now=performance.now(),ctx=this.player.ctx;
+    if(ctx.currentTime!==this.lastAudio){this.clockAt=now;this.lastAudio=ctx.currentTime;}
+    const muted=this.track?.muted||this.track?.enabled===false;
+    const stalled=now-this.clockAt>1200;
+    if(muted||stalled){
+      this.level=0;this.db=-Infinity;
+      this.inputState=muted?'マイク一時停止':'音声停止';
+      this.spectrum.fill(-Infinity);
+      return false;
+    }
+    this.analyser.getFloatFrequencyData(this.spectrum);
+    // Request a full window and meter its most recent samples. A short
+    // destination buffer can give only the oldest part of the FFT window.
+    let energy=0;
+    if(this.wave&&this.analyser.getFloatTimeDomainData){
+      try{this.analyser.getFloatTimeDomainData(this.wave);}
+      catch{this.wave=null;}
+      if(this.wave)for(let i=this.wave.length-2048;i<this.wave.length;i++)energy+=this.wave[i]*this.wave[i];
+    }
+    let db=energy>0?10*Math.log10(energy/2048):-Infinity;
+    if(!Number.isFinite(db)){
+      for(const v of this.spectrum)if(v>db&&Number.isFinite(v))db=v;
+    }
+    if(db>-90)this.signalAt=now;
+    // Hold a brief keystroke for 100 ms, then decay at 80 dB/second.
+    const fall=Math.max(0,now-this.peakAt-100)*.08;
+    this.db=Math.max(db,this.db-fall);
+    if(db===this.db)this.peakAt=now;
+    else if(fall>0)this.peakAt=now-100;
+    this.level=Math.max(0,Math.min(1,(this.db+90)/80));
+    this.inputState=now-this.signalAt>2500?'入力なし':this.level>0?'入力あり':'入力待ち';
+    return true;
+  }
+  get needsReconnect(){return !!this.stream&&['入力なし','マイク一時停止','音声停止'].includes(this.inputState);}
   begin(withCountIn=true){
     const p=this.player,now=p.ctx.currentTime;
     this.feedback=null;this.heldNotes=[];this.detected=[];
@@ -158,9 +218,13 @@ export class MicrophonePractice{
     const i=Math.max(0,Math.min(p.totalBeats-1,Math.floor((now-p.start)/p.beatSeconds)));return {...p,beat:i%p.beats+1,bar:Math.floor(i/p.beats)+1};
   }
   tick(){
-    const p=this.player,now=p.ctx.currentTime;if(now<this.start-.15||!this.analyser)return;
-    this.analyser.getFloatFrequencyData(this.spectrum);this.analyser.getFloatTimeDomainData(this.wave);
-    let sum=0;for(const x of this.wave)sum+=x*x;this.level=Math.min(1,Math.sqrt(sum/this.wave.length)*12);
+    const p=this.player,now=p.ctx.currentTime;if(!this.analyser)return;
+    if(!this.sample()){
+      this.detected=[];this.heldNotes=[];this.feedback=null;
+      this.input.nextAttack(now);this.matcher.attacks.clear();this.armedTarget=null;
+      return;
+    }
+    if(now<this.start-.15)return;
     const target=now>=this.start?this.clock.target:null;
     const peaks=new Map(),sources=spectralPitches(this.spectrum,p.ctx.sampleRate,this.analyser.fftSize,this.floor,peaks);
     const frame=this.input.listen(this.spectrum,peaks,sources,target,now,this.floor,this.hand);
@@ -199,6 +263,8 @@ export class MicrophonePractice{
   skip(){if(this.player.playing&&this.clock?.target){const now=this.player.ctx.currentTime;this.feedback=null;this.input.nextAttack(now);this.clock.accept(now);this.matcher.attacks.clear();this.player.signal('tick');}}
   close(){
     this.heldNotes=[];
+    this.sink?.disconnect();this.sink=null;this.track=null;this.pending=false;
+    this.db=-Infinity;this.inputState='';this.problem='';this.wave=null;this.spectrum=null;
     const stream=this.stream;this.stream=null;stream?.getTracks().forEach(t=>t.stop());this.source?.disconnect();this.analyser?.disconnect();this.source=null;this.analyser=null;this.input=null;this.level=0;this.detected=[];this.feedback=null;this.status='停止中';this.plan=null;this.clock=null;this.matcher=null;
   }
 }
