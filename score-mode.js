@@ -4,7 +4,6 @@ export class ScoreOnlyMode {
     this.controls=document.getElementById('scoreOnlyControls');
     this.playButton=document.getElementById('scoreOnlyPlay');
     document.getElementById('scoreOnly').addEventListener('click',()=>this.enter());
-    document.getElementById('scoreOnlyStart').addEventListener('click',()=>{this.enter();if(!player.playing)document.getElementById('play').click();});
     document.getElementById('scoreOnlyExit').addEventListener('click',()=>this.exit());
     this.playButton.addEventListener('click',()=>{document.getElementById('play').click();this.showControls();});
     this.controls.addEventListener('pointerdown',()=>this.showControls());
@@ -31,10 +30,13 @@ export class ScoreOnlyMode {
   }
   showControls(){
     if(!this.active)return;clearTimeout(this.timer);this.controls.hidden=false;
-    this.timer=setTimeout(()=>this.hideControls(),3200);
+    if(this.player.playing)this.timer=setTimeout(()=>this.hideControls(),3200);
   }
   hideControls(){clearTimeout(this.timer);this.controls.hidden=true;}
   sync(){
+    if(this.active&&this.wasPlaying&&!this.player.playing)this.showControls();
+    this.wasPlaying=this.player.playing;
+    document.getElementById('scoreOnlyResumeActions').hidden=this.player.playing;
     this.playButton.textContent=this.player.playing?'Ⅱ 一時停止':this.player.waitMode?'▶ 練習開始':'▶ 再生';
     this.playButton.setAttribute('aria-label',this.player.playing?'譜面のみモードの再生を一時停止':'譜面のみモードで再生');
     this.playButton.disabled=document.getElementById('play').disabled;

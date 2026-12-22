@@ -13,6 +13,11 @@ export function clockPosition(base, elapsed, rate, end, loopStart = null) {
   if (loopStart !== null && end > loopStart && raw >= end) return loopStart + (raw - end) % (end - loopStart);
   return Math.min(end, raw);
 }
+export function measureStartAt(visits,position){
+  let lo=0,hi=visits.length;
+  while(lo<hi){const mid=(lo+hi)>>>1;if(visits[mid].t<=position+.000001)lo=mid+1;else hi=mid;}
+  return visits[Math.max(0,lo-1)]?.t||0;
+}
 export class PianoPlayer extends EventTarget {
   constructor() {
     super(); this.notes = []; this.duration = 0; this.rate = 1; this.mode = 'off'; this.a = 0; this.b = 0;
@@ -28,6 +33,7 @@ export class PianoPlayer extends EventTarget {
   get end() { return this.mode === 'ab' ? this.b : this.duration; }
   get loopStart() { return this.mode === 'ab' ? this.a : this.mode === 'all' ? 0 : null; }
   get position() { return this.playing ? this.waitMode?this.waitPractice.position():clockPosition(this.base, this.ctx.currentTime - this.anchor, this.rate, this.end, this.loopStart) : this.base; }
+  measureStart(position=this.position){return measureStartAt(this.measureVisits,position);}
   timingAt(position) {
     let lo=0,hi=this.measureVisits.length;
     while(lo<hi){const mid=(lo+hi)>>>1;if(this.measureVisits[mid].t<=position)lo=mid+1;else hi=mid;}
@@ -90,6 +96,11 @@ export class PianoPlayer extends EventTarget {
     if (this.ctx.state !== 'running') throw new Error('音声を開始できませんでした。もう一度「再生」を押してください。');
     }
     if (this.base >= this.end - .01 || (this.mode === 'ab' && this.base < this.a)) this.base = this.loopStart ?? 0;
+    // Count-in always leads to a bar boundary, including after pause or seek.
+    if(this.countInBars){
+      if(this.mode==='ab')this.a=this.measureStart(this.a);
+      this.base=this.measureStart(this.base);
+    }
     this.playing = true;
     if(this.waitMode)this.waitPractice.begin(true);else{this.armTimeline(true);this.timer = setInterval(() => this.schedule(), 25);}
     const frame = () => {

@@ -26,13 +26,15 @@ export function requiredAssets(songs) {
   return result;
 }
 export function validateManifest(input) {
-  if (input?.format !== 'piano-room-library' || input.version !== 1 || !Array.isArray(input.songs) || ![34,77].includes(input.songs.length) || !Array.isArray(input.assets)) throw new Error('34曲または77曲の保存用ファイル（.pianolib）を選んでください。');
+  if (input?.format !== 'piano-room-library' || input.version !== 1 || !Array.isArray(input.songs) || ![34,77,88].includes(input.songs.length) || !Array.isArray(input.assets)) throw new Error('34曲・77曲・88曲の保存用ファイル（.pianolib）を選んでください。');
   const ids = new Set(), songs = [];
   for (const s of input.songs) {
     if (!Number.isInteger(s.id) || s.id < 1 || s.id > input.songs.length || ids.has(s.id) || typeof s.title !== 'string' || !s.title || s.title.length > 150 || !Number.isInteger(s.stars) || s.stars < 1 || s.stars > 5 || !Number.isInteger(s.pages) || s.pages < 1 || s.pages > 30 || !Number.isFinite(s.duration) || s.duration <= .5 || s.duration > 3600 || !Array.isArray(s.sourcePages) || s.sourcePages.length !== 2 || !s.sourcePages.every(n => Number.isInteger(n) && n >= 1 && n < 1000)) throw new Error('曲一覧の形式が正しくありません。保存用ファイルを取得し直してください。');
     if(s.annotationLayers!==undefined&&typeof s.annotationLayers!=='boolean')throw new Error('表示層の形式が正しくありません。');
-    if(s.reviewStatus!==undefined&&!['pending','reviewed'].includes(s.reviewStatus))throw new Error('照合状況の形式が正しくありません。');
-    ids.add(s.id); songs.push({ id: s.id, title: s.title, stars: s.stars, pages: s.pages, duration: s.duration, sourcePages: s.sourcePages, annotationLayers:s.annotationLayers===true, ...(s.reviewStatus?{reviewStatus:s.reviewStatus}:{}) });
+    if(s.reviewStatus!==undefined&&!['pending','reviewed','inferred'].includes(s.reviewStatus))throw new Error('照合状況の形式が正しくありません。');
+    if(s.collection!==undefined&&!['blue','red','green'].includes(s.collection))throw new Error('楽譜集の形式が正しくありません。');
+    if(s.sourceNumber!==undefined&&(!Number.isInteger(s.sourceNumber)||s.sourceNumber<1||s.sourceNumber>77))throw new Error('原本の曲番号が正しくありません。');
+    ids.add(s.id); songs.push({ id: s.id, title: s.title, stars: s.stars, pages: s.pages, duration: s.duration, sourcePages: s.sourcePages, annotationLayers:s.annotationLayers===true, ...(s.reviewStatus?{reviewStatus:s.reviewStatus}:{}),...(s.collection?{collection:s.collection}:{}),...(s.sourceNumber?{sourceNumber:s.sourceNumber}:{}) });
   }
   const required = requiredAssets(songs), found = new Set(); let total = 0;
   if (input.assets.length !== required.size) throw new Error('譜面または再生データが不足しています。');
@@ -55,7 +57,7 @@ function checkNotes(value, song) {
 export async function importLibrary(file, onProgress = () => {}) {
   if (!file || file.size > 200 * 1024 * 1024) throw new Error('正しい保存用ファイルを選んでください（200MBまで）。');
   let input;
-  try { input = JSON.parse(await file.text()); } catch { throw new Error('ファイルを読み取れません。34曲または77曲の保存用ファイルを選んでください。'); }
+  try { input = JSON.parse(await file.text()); } catch { throw new Error('ファイルを読み取れません。34曲・77曲・88曲の保存用ファイルを選んでください。'); }
   const { songs, required, total } = validateManifest(input), records = [];
   for (const entry of input.assets) {
     let raw;
@@ -81,6 +83,6 @@ export async function verifyStored() {
   const info = await metadata(); if (!info) return null;
   const db = await database();
   const keys = await new Promise((resolve, reject) => { const r = db.transaction('assets').objectStore('assets').getAllKeys(); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
-  const required = requiredAssets(info.songs); if (keys.length !== required.size || keys.some(k => !required.has(k))) throw new Error('保存データが不足しています。34曲または77曲の保存用ファイルを読み込み直してください。');
+  const required = requiredAssets(info.songs); if (keys.length !== required.size || keys.some(k => !required.has(k))) throw new Error('保存データが不足しています。34曲・77曲・88曲の保存用ファイルを読み込み直してください。');
   return info;
 }
