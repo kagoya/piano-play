@@ -41,14 +41,36 @@ const scoreMode=new ScoreOnlyMode({root:$('score'),player,follower,horizontal,on
   if(!horizontal.active)follower.update(player.position,player.playing&&!player.countInState,followScore,followScore);
   feedback.show(player.waitPractice.feedback,player.waitPractice.heldNotes,player.position);
 }});
-$('followScore').setAttribute('aria-pressed', String(followScore));
-$('followScore').textContent = `自動追従 ${followScore ? 'ON' : 'OFF'}`;
-$('followScore').addEventListener('click', () => {
-  followScore = !followScore; store.set('followScore', followScore);
+let verticalMode=store.get('verticalMode','step')==='flow'?'flow':'step';
+const verticalScroll=$('verticalScroll'),verticalModes=$('verticalModes');
+function syncVerticalMode(){
+  verticalScroll.value=followScore?verticalMode:'off';
+  // Manual scrolling keeps the current page scale and margins.
+  follower.setFlow(verticalMode==='flow');
+  for(const button of verticalModes.children){
+    button.setAttribute('aria-pressed',String(button.value===verticalScroll.value));
+  }
   $('followScore').setAttribute('aria-pressed', String(followScore));
   $('followScore').textContent = `自動追従 ${followScore ? 'ON' : 'OFF'}`;
-  follower.update(player.position, player.playing, followScore, followScore);
-});
+}
+function chooseVerticalMode(value){
+  followScore=value!=='off';
+  if(followScore)verticalMode=value;
+  store.set('followScore',followScore);store.set('verticalMode',verticalMode);
+  syncVerticalMode();
+  if(ready&&!horizontal.active){
+    follower.update(player.position,player.playing,followScore,followScore&&(player.playing||scoreMode.active));
+  }
+}
+for(const option of verticalScroll.options){
+  const button=document.createElement('button');
+  button.value=option.value;button.textContent=option.textContent;
+  button.addEventListener('click',()=>chooseVerticalMode(button.value));
+  verticalModes.append(button);
+}
+verticalScroll.addEventListener('change',()=>chooseVerticalMode(verticalScroll.value));
+$('followScore').addEventListener('click',()=>chooseVerticalMode(followScore?'off':verticalMode));
+syncVerticalMode();
 let songs = [], selected = null, starFilter = 0, onlyFavorites = false, favorites = new Set(store.get('favorites', [])), zoom = 1, requestId = 0, ready = false, toastTimer;
 $('countIn').value=String(store.get('countIn',0));if($('countIn').selectedIndex<0)$('countIn').value='0';
 player.setCountIn(Number($('countIn').value));
@@ -264,7 +286,7 @@ async function beginPlayback(scoreOnly=true,line=horizontal.active){
   try{await player.play();}catch(e){if(player.waitMode)scoreMode.exit();$('status').textContent='再生を開始できません';toast(e.message);}
   finally{
     $('play').disabled=!ready;updateTransport();
-    if(player.playing&&follower.continuous&&(follower.threeRows||follower.portrait)&&followScore)scoreMode.hideControls();
+    if(player.playing&&follower.continuous&&(follower.threeRows||follower.portrait||follower.flowEnabled)&&followScore)scoreMode.hideControls();
     else if(scoreMode.active)scoreMode.showControls();
   }
 }
@@ -331,11 +353,14 @@ player.addEventListener('loading', () => {$('status').textContent='ピアノ音�
 player.addEventListener('change', updateTransport);
 let lastTransport=0;
 player.addEventListener('tick',()=>{
-  // The one-line display moves on every audio frame. The hidden toolbar
-  // only needs a periodic refresh while this view is open.
-  if(horizontal.active&&performance.now()-lastTransport<90&&feedback.last===player.waitPractice.feedback){
+  // Move the score every frame without rebuilding the hidden controls.
+  const flowing=scoreMode.active&&followScore&&follower.flowEnabled&&!player.countInState;
+  if((horizontal.active||flowing)&&performance.now()-lastTransport<90&&feedback.last===player.waitPractice.feedback){
     if(player.waitMode){showInputLevel(player.waitPractice.level);showLiveStaff();}
-    horizontal.update(player.position);feedback.show(player.waitPractice.feedback,player.waitPractice.heldNotes,player.position);
+    const pos=player.position;
+    if(horizontal.active)horizontal.update(pos);
+    else follower.update(pos,player.playing,followScore);
+    feedback.show(player.waitPractice.feedback,player.waitPractice.heldNotes,pos);
   }else{lastTransport=performance.now();updateTransport();}
 });
 player.addEventListener('interrupted', () => toast('再生を一時停止しました。続けるには「再生」を押してください。'));
@@ -368,7 +393,7 @@ const prepareShell=(async()=>{
     if (!existing?.active || existing.active.scriptURL!==new URL('./sw.js',import.meta.url).href) await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
     else existing.update().catch(()=>{});
     await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),25000))]);
-    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v28');
+    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v29');
     for(const file of ['index.html','app.js','library.js','player.js','mic-wait.js','mic-staff.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','annotations.js','horizontal.js','note-feedback.js','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリとピアノ音源の保存データが不足しています。オンラインで開き直してください。');
     offlineShellReady=true;const info=await metadata();if(info)$('storageState').textContent=`${info.songs.length}曲 保存済み · PCなしで使えます`;
     $('offlineHint').textContent='アプリ本体の保存は完了しています。保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';

@@ -1,6 +1,7 @@
 // Engrave one continuous grand staff from the validated, on-device page layers.
 // Coordinates in the line model are staff spaces, independent of device pixels.
-import { visitAt } from './follow.js';
+import { visitAt, motionCurve } from './follow.js';
+export { motionCurve };
 
 const NS = 'http://www.w3.org/2000/svg';
 const svg = (tag, attrs = {}) => {
@@ -64,27 +65,6 @@ function readSystems(root) {
     }
     return systems;
   } finally { page.remove(); }
-}
-
-// A monotone cubic through note onsets keeps both position and velocity
-// continuous across bar lines, including source line breaks and repeat jumps.
-export function motionCurve(events) {
-  const points=[];
-  for (const [t,x] of events) {
-    const prev=points.at(-1);
-    if (!prev || (prev.t<t && prev.x<x)) points.push({t,x});
-  }
-  const slopes=points.slice(1).map((p,i)=>(p.x-points[i].x)/(p.t-points[i].t));
-  for (let i=0;i<points.length;i++) {
-    const a=slopes[i-1],b=slopes[i];
-    points[i].v=i===0?b:i===slopes.length?a:2*a*b/(a+b);
-  }
-  return time=>{
-    const i=visitAt(points,time), a=points[i], b=points[i+1];
-    if (!b || time<=a.t) return a.x;
-    const dt=b.t-a.t, u=(time-a.t)/dt;
-    return a.x+(b.x-a.x)*u*u*(3-2*u)+dt*u*(1-u)*((1-u)*a.v-u*b.v);
-  };
 }
 
 export function lineLayout(measures,pages) {

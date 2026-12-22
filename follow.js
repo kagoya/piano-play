@@ -23,6 +23,26 @@ export function visitAt(measures, time) {
   return Math.max(0,lo-1);
 }
 
+// Interpolate musical time and position with continuous velocity at joins.
+export function motionCurve(events) {
+  const points=[];
+  for (const [t,x] of events) {
+    const prev=points.at(-1);
+    if (!prev || (prev.t<t && prev.x<x)) points.push({t,x});
+  }
+  const slopes=points.slice(1).map((p,i)=>(p.x-points[i].x)/(p.t-points[i].t));
+  for (let i=0;i<points.length;i++) {
+    const a=slopes[i-1],b=slopes[i];
+    points[i].v=i===0?b:i===slopes.length?a:2*a*b/(a+b);
+  }
+  return time=>{
+    const i=visitAt(points,time), a=points[i], b=points[i+1];
+    if (!b || time<=a.t) return a.x;
+    const dt=b.t-a.t, u=(time-a.t)/dt;
+    return a.x+(b.x-a.x)*u*u*(3-2*u)+dt*u*(1-u)*((1-u)*a.v-u*b.v);
+  };
+}
+
 export function cursorAt(m, time) {
   const points=m.points;
   let lo=0, hi=points.length;
@@ -83,7 +103,7 @@ const previewEnd=s=>s.y+(s.end-s.y)*.75;
 
 // In landscape, fit the entire previous and playing rows. Only the upper
 // three quarters of the next grand staff need to fit for previewing.
-export function fitScorePages(systems,crops,halfHeight,maxHeight=Infinity) {
+export function fitScorePages(systems,crops,halfHeight,maxHeight=Infinity,pairOnly=false) {
   const rows=new Map(),heights=new Map();
   for(const [m,s] of systems){
     if(!rows.has(m.page))rows.set(m.page,new Set());
@@ -97,14 +117,16 @@ export function fitScorePages(systems,crops,halfHeight,maxHeight=Infinity) {
     for(const [i,s] of list.entries()){
       const next=list[i+1];
       const below=next?Math.max(s.bottom,previewEnd(next)):s.bottom;
-      reach=Math.max(reach,middle(s)-(list[i-1]||s).top,below-middle(s));
+      reach=pairOnly?Math.max(reach,((next||s).bottom-s.top)/2)
+        :Math.max(reach,middle(s)-(list[i-1]||s).top,below-middle(s));
     }
     let height=Math.min(maxHeight,halfHeight/reach);
     // Also check both directions at page boundaries. Consecutive pages
     // sometimes have very different spacing between printed rows.
     if(previous){
       const {page,tail,above}=previous,prevHeight=heights.get(page);
-      const distance=Math.max(tail*prevHeight+(previewEnd(first)-crop.top)*height,
+      const distance=pairOnly?(above*prevHeight+(first.bottom-crop.top)*height)/2
+        :Math.max(tail*prevHeight+(previewEnd(first)-crop.top)*height,
         above*prevHeight+(middle(first)-crop.top)*height);
       if(distance>halfHeight){
         const scale=halfHeight/distance;
@@ -117,10 +139,45 @@ export function fitScorePages(systems,crops,halfHeight,maxHeight=Infinity) {
   return heights;
 }
 
+// Vertical positions are relative to the start of the score. At a line
+// change both rows must be readable. During the opening, move more slowly
+// until the music reaches the middle, without stopping between rows.
+export function verticalMotion(rows,visits,visibleTop,visibleBottom) {
+  const center=(visibleTop+visibleBottom)/2,first=rows[0],last=rows.at(-1);
+  const start=Math.max(0,Math.min(first.mid-center,first.top-visibleTop));
+  const edges=[start];
+  for(let i=1;i<rows.length;i++){
+    const a=rows[i-1],b=rows[i],mid=(a.mid+b.mid)/2;
+    const desired=Math.max(mid-center,start+(mid-first.mid)*.24);
+    const lo=b.bottom-visibleBottom,hi=a.top-visibleTop;
+    // At high manual zoom, two rows may no longer fit simultaneously.
+    const y=lo<=hi?Math.max(lo,Math.min(hi,desired)):(lo+hi)/2;
+    edges.push(Math.max(edges.at(-1)+.01,y));
+  }
+  const finish=last.mid-center+(last.bottom-last.top)*.32;
+  edges.push(Math.max(edges.at(-1)+1,Math.min(last.top-visibleTop,finish)));
+
+  // Split at printed repeats or skipped endings. A repeat must never pull
+  // the page backwards while the preceding measure is still being played.
+  const curves=new Array(visits.length);
+  for(let i=0;i<visits.length;){
+    const begin=i,points=[[visits[i].t,edges[visits[i].row]]];
+    do{
+      const visit=visits[i++];
+      points.push([visit.end,edges[visit.row+1]]);
+    }while(i<visits.length&&visits[i].row===visits[i-1].row+1);
+    curves.fill(motionCurve(points),begin,i);
+  }
+  return {end:edges.at(-1),at:time=>curves[visitAt(visits,time)](time)};
+}
+
 export class ScoreFollower {
   constructor(root, label, notice, button) {
     Object.assign(this,{root,label,notice,button,measures:[],overlays:new Map(),crops:new Map(),continuous:false,index:-1,wasPlaying:false,tail:0});
-    const interrupt=()=>{this.stopScroll();this.clearEdges();};
+    const interrupt=()=>{
+      this.stopScroll();this.clearEdges();
+      if(this.flow)this.holdRow=this.systems.get(this.measures[this.index]);
+    };
     for(const type of ['wheel','touchmove'])window.addEventListener(type,interrupt,{passive:true});
   }
   stopScroll() {
@@ -129,6 +186,66 @@ export class ScoreFollower {
   }
   clearEdges() {
     this.root.classList.remove('reading-rows');
+  }
+  setFlow(enabled) {
+    if(this.flowEnabled===enabled)return;
+    this.flowEnabled=enabled;
+    this.stopScroll();this.resetFlow();this.clearEdges();
+    this.setHead(0);this.setTail(0);
+    if(this.continuous)this.layoutPages();
+  }
+  resetFlow() {
+    this.flow=null;this.holdRow=null;
+    this.flowShift=0;this.flowTarget=null;
+    this.root.style.removeProperty('transform');
+  }
+  prepareFlow() {
+    this.stopScroll();this.clearEdges();this.resetFlow();
+    const viewport=window.visualViewport;
+    const vTop=viewport?.offsetTop||0,h=viewport?.height||window.innerHeight;
+    const toolbar=document.querySelector('.score-toolbar');
+    const sticky=toolbar?.offsetHeight&&getComputedStyle(toolbar).position==='sticky';
+    const top=vTop+(sticky?toolbar.offsetHeight:0)+(this.continuous?this.flowInset():16);
+    const bottom=Math.min(vTop+h-16,document.getElementById('followingPlayer')?.getBoundingClientRect().top||Infinity);
+    const bounds=this.root.getBoundingClientRect(),pages=new Map();
+    for(const [page,{box}] of this.overlays){
+      const paper=box.parentElement.getBoundingClientRect();
+      const crop=this.continuous?this.crops.get(page):{top:0,span:1};
+      const unit=paper.height/crop.span;
+      const origin=paper.top-bounds.top-(this.head||0)-crop.top*unit;
+      pages.set(page,y=>origin+y*unit);
+    }
+    const rows=this.rows.map(s=>{
+      const y=pages.get(s.page);
+      return {top:y(s.top),mid:y(middle(s)),bottom:y(s.bottom)};
+    });
+    const lead=Math.min(h*.1,(rows[0].bottom-rows[0].top)*.35);
+    const head=Math.max(0,Math.ceil(top+lead-rows[0].top));
+    const contentHeight=bounds.height-(this.head||0)-this.tail;
+    this.setHead(head);
+    for(const r of rows){r.top+=head;r.mid+=head;r.bottom+=head;}
+    this.flow=verticalMotion(rows,this.visits,top,bottom);
+    this.setTail(Math.max(0,Math.ceil(window.innerHeight+this.flow.end-contentHeight-head+2)));
+    this.flowOrigin=this.root.getBoundingClientRect().top+window.scrollY;
+  }
+  flowInset() {
+    return document.getElementById('micBadge')?.offsetHeight?56:16;
+  }
+  scrollWithMusic(time,system,force) {
+    if(!this.flow||force||!this.wasPlaying)this.prepareFlow();
+    if(this.holdRow===system)return;
+    this.holdRow=null;
+    // In the menu layout the count-in panel and status can change height.
+    if(!this.continuous)this.flowOrigin=this.root.getBoundingClientRect().top+window.scrollY-this.flowShift;
+    const target=Math.max(0,this.flowOrigin+this.flow.at(time));
+    if(target===this.flowTarget)return;
+    this.flowTarget=target;
+    // Match fractional audio-clock positions even when the browser rounds
+    // document scrolling to a whole pixel.
+    window.scrollTo({top:target,behavior:'auto'});
+    const fraction=window.scrollY-target;
+    this.flowShift=Math.abs(fraction)<=1?fraction:0;
+    this.root.style.transform='translate3d(0,'+this.flowShift+'px,0)';
   }
   get portrait() {
     return window.innerHeight>window.innerWidth;
@@ -208,6 +325,7 @@ export class ScoreFollower {
   }
   clear() {
     this.stopScroll();
+    this.resetFlow();
     this.clearEdges();
     this.setHead(0);
     this.setTail(0);
@@ -219,6 +337,13 @@ export class ScoreFollower {
     this.clear();this.measures=validateTracking(tracking,duration,pages)||[];
     this.systems=scoreSystemBounds(this.measures,annotations);
     this.rows=[...new Set(this.systems.values())].sort((a,b)=>a.page-b.page||a.y-b.y);
+    const rowIndex=new Map(this.rows.map((s,i)=>[s,i]));
+    this.visits=[];
+    for(const m of this.measures){
+      const row=rowIndex.get(this.systems.get(m)),prev=this.visits.at(-1);
+      if(prev?.row===row)prev.end=m.end;
+      else this.visits.push({row,t:m.t,end:m.end});
+    }
     this.button.disabled=!this.measures.length;
     if (!this.measures.length) { this.notice.hidden=false;this.notice.textContent='再生位置の色付けには、新しい「ピアノ34曲_保存用.pianolib」を「曲を保存・更新」から読み込んでください。';return; }
     for (const page of new Set(this.measures.map(m=>m.page))) {
@@ -238,15 +363,18 @@ export class ScoreFollower {
   }
   layoutPages() {
     this.stopScroll();this.index=-1;
+    this.resetFlow();
     this.clearEdges();
-    this.setHead(0);this.opening=null;
+    this.setHead(0);this.setTail(0);this.opening=null;
     const w=this.root.clientWidth,h=window.innerHeight;
     this.threeRows=this.continuous&&w>=900&&h>=550&&w>h;
-    this.crops=scorePageCrops(this.measures,this.systems,this.threeRows ? .006 : .065);
+    const pairOnly=this.continuous&&this.flowEnabled&&!this.threeRows&&w>h;
+    this.crops=scorePageCrops(this.measures,this.systems,this.threeRows||pairOnly ? .006 : .065);
     const papers=this.root.querySelectorAll('.score-paper');
     const firstImage=papers[0]?.querySelector('img');
     const ratio=(firstImage?.naturalHeight||2600)/(firstImage?.naturalWidth||1839);
-    const heights=this.threeRows?fitScorePages(this.systems,this.crops,h/2-landscapeInset,w*ratio):new Map();
+    const heights=pairOnly?fitScorePages(this.systems,this.crops,(h-72)/2,w*ratio,true)
+      :this.threeRows?fitScorePages(this.systems,this.crops,h/2-landscapeInset,w*ratio):new Map();
     for(const paper of papers){
       const page=Number(paper.parentElement.id.replace('page-','')),crop=this.crops.get(page)||{top:0,span:1};
       const image=paper.querySelector('img');
@@ -264,10 +392,12 @@ export class ScoreFollower {
     }
   }
   update(time,playing,follow,force=false) {
-    if(!follow&&this.head)this.setHead(0);
-    if(!follow&&this.root.classList.contains('reading-rows'))this.clearEdges();
-    if(!follow&&this.frame)this.stopScroll();
-    if(!follow&&this.tail)this.setTail(0);
+    if(!follow){
+      if(this.flow)this.resetFlow();
+      if(this.root.classList.contains('reading-rows'))this.clearEdges();
+      if(this.frame)this.stopScroll();
+      if(!this.flowEnabled||!this.continuous){this.setHead(0);this.setTail(0);}
+    }
     if(!this.measures.length)return;
     const i=visitAt(this.measures,time),m=this.measures[i],changed=i!==this.index;
     const newSystem=changed&&this.systems.get(this.measures[this.index])!==this.systems.get(m);
@@ -281,7 +411,10 @@ export class ScoreFollower {
       this.index=i;
     }
     box.hidden=false;cursor.hidden=false;cursor.style.left=`${cursorAt(m,time)*100}%`;
-    if(follow && ((playing && (changed || !this.wasPlaying)) || force)) {
+    if(follow&&this.flowEnabled&&(playing||force)){
+      this.scrollWithMusic(time,this.systems.get(m),force);
+      if(changed||force)document.getElementById('pageSelect').value=String(m.page);
+    }else if(follow && ((playing && (changed || !this.wasPlaying)) || force)) {
       const viewport=window.visualViewport,inset=this.threeRows?landscapeInset:16;
       let visibleTop=(viewport?.offsetTop||0)+inset,visibleBottom=(viewport?.offsetTop||0)+(viewport?.height||window.innerHeight)-inset;
       const center=(visibleTop+visibleBottom)/2;
