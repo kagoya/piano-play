@@ -259,11 +259,12 @@ async function beginPlayback(scoreOnly=true,line=horizontal.active){
   if(player.waitMode&&player.waitPractice.pending)return;
   if(player.waitMode)try{feedback.prepare();}catch(e){toast(e.message);}
   if(scoreOnly){if(!scoreMode.enter(line))return;}else scoreMode.exit();
-  $('play').disabled=true;
+  // Both play buttons must stay disabled until the audio is ready.
+  $('play').disabled=true;scoreMode.sync();
   try{await player.play();}catch(e){if(player.waitMode)scoreMode.exit();$('status').textContent='再生を開始できません';toast(e.message);}
   finally{
     $('play').disabled=!ready;updateTransport();
-    if(player.playing&&follower.threeRows&&followScore)scoreMode.hideControls();
+    if(player.playing&&follower.continuous&&(follower.threeRows||follower.portrait)&&followScore)scoreMode.hideControls();
     else if(scoreMode.active)scoreMode.showControls();
   }
 }
@@ -367,7 +368,7 @@ const prepareShell=(async()=>{
     if (!existing?.active || existing.active.scriptURL!==new URL('./sw.js',import.meta.url).href) await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
     else existing.update().catch(()=>{});
     await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),25000))]);
-    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v26');
+    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v27');
     for(const file of ['index.html','app.js','library.js','player.js','mic-wait.js','mic-staff.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','annotations.js','horizontal.js','note-feedback.js','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリとピアノ音源の保存データが不足しています。オンラインで開き直してください。');
     offlineShellReady=true;const info=await metadata();if(info)$('storageState').textContent=`${info.songs.length}曲 保存済み · PCなしで使えます`;
     $('offlineHint').textContent='アプリ本体の保存は完了しています。保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';

@@ -126,17 +126,49 @@ export class ScoreFollower {
   clearEdges() {
     this.root.classList.remove('reading-rows');
   }
+  get portrait() {
+    return window.innerHeight>window.innerWidth;
+  }
+  setHead(height) {
+    if(this.head===height)return;
+    this.head=height;
+    if(height)this.root.style.setProperty('--follow-head',height+'px');
+    else this.root.style.removeProperty('--follow-head');
+  }
+  prepareOpening(room,center) {
+    // Keep the opening still until the last row that fits between the first
+    // printed markings and the middle of the screen becomes active.
+    const first=this.rows[0];
+    const paper=this.overlays.get(first.page).box.parentElement.getBoundingClientRect();
+    const crop=this.continuous?this.crops.get(first.page):{top:0,span:1};
+    const scale=paper.height/crop.span;
+    let anchor=first;
+    for(const s of this.rows){
+      if(s.page!==first.page||(middle(s)-first.top)*scale>room)break;
+      anchor=s;
+    }
+    this.opening=anchor;
+    // A tall screen may need a small lead-in before the first page.
+    const offset=(middle(anchor)-crop.top)*scale;
+    this.setHead(this.continuous?Math.max(0,Math.ceil(center-offset)):0);
+  }
   frameRows(index,delta) {
-    // Exclude fragments of a fourth row without trimming either neighbour.
+    // Exclude partial rows at the edges without trimming the active staff.
     // Manual scrolling immediately reveals the original continuous pages.
-    const before=this.rows[Math.max(0,index-1)],after=this.rows[Math.max(1,index)+1];
     const edge=(s,y)=>{
       const paper=this.overlays.get(s.page).box.parentElement.getBoundingClientRect();
       const crop=this.crops.get(s.page);
       return paper.top+(y-crop.top)/crop.span*paper.height-delta;
     };
-    const top=edge(before,before.top+.003);
-    const bottom=after?window.innerHeight-edge(after,after.bottom-.003):0;
+    const topOf=s=>edge(s,s.top+.003),bottomOf=s=>window.innerHeight-edge(s,s.bottom-.003);
+    let first=Math.max(0,index-1),last=Math.max(1,index)+1;
+    if(!this.threeRows){
+      first=last=index;
+      while(first>0&&topOf(this.rows[first-1])>=0)first--;
+      while(last+1<this.rows.length&&bottomOf(this.rows[last+1])>=0)last++;
+    }
+    const top=first===0&&edge(this.rows[0],0)>=-1?0:topOf(this.rows[first]);
+    const bottom=last<this.rows.length-1?bottomOf(this.rows[last]):0;
     this.root.style.setProperty('--reading-top',Math.max(0,Math.floor(top))+'px');
     this.root.style.setProperty('--reading-bottom',Math.max(0,Math.floor(bottom))+'px');
     this.root.classList.add('reading-rows');
@@ -173,6 +205,7 @@ export class ScoreFollower {
   clear() {
     this.stopScroll();
     this.clearEdges();
+    this.setHead(0);
     this.setTail(0);
     for (const {box,cursor} of this.overlays.values()) { box.remove();cursor.remove(); }
     this.overlays.clear();this.measures=[];this.systems=new Map();this.rows=[];this.index=-1;this.wasPlaying=false;
@@ -202,6 +235,7 @@ export class ScoreFollower {
   layoutPages() {
     this.stopScroll();this.index=-1;
     this.clearEdges();
+    this.setHead(0);this.opening=null;
     const w=this.root.clientWidth,h=window.innerHeight;
     this.threeRows=this.continuous&&w>=900&&h>=550&&w>h;
     this.crops=scorePageCrops(this.measures,this.systems,this.threeRows ? .006 : .065);
@@ -226,6 +260,7 @@ export class ScoreFollower {
     }
   }
   update(time,playing,follow,force=false) {
+    if(!follow&&this.head)this.setHead(0);
     if(!follow&&this.root.classList.contains('reading-rows'))this.clearEdges();
     if(!follow&&this.frame)this.stopScroll();
     if(!follow&&this.tail)this.setTail(0);
@@ -243,10 +278,9 @@ export class ScoreFollower {
     }
     box.hidden=false;cursor.hidden=false;cursor.style.left=`${cursorAt(m,time)*100}%`;
     if(follow && ((playing && (changed || !this.wasPlaying)) || force)) {
-      const paper=box.parentElement.getBoundingClientRect(),crop=this.continuous?this.crops.get(m.page):{top:0,span:1},system=this.systems.get(m);
-      const pageY=y=>paper.top+(y-crop.top)/crop.span*paper.height;
-      const top=pageY(system.top),bottom=pageY(system.bottom);
       const viewport=window.visualViewport;let visibleTop=(viewport?.offsetTop||0)+16,visibleBottom=(viewport?.offsetTop||0)+(viewport?.height||window.innerHeight)-16;
+      const center=(visibleTop+visibleBottom)/2;
+      const portrait=this.portrait;
       const toolbar=document.querySelector('.score-toolbar');
       if(toolbar?.offsetHeight&&getComputedStyle(toolbar).position==='sticky')visibleTop+=toolbar.offsetHeight;
       if(this.continuous){
@@ -256,20 +290,25 @@ export class ScoreFollower {
         }
       }
       // The temporary tap controls must not change the central reading line.
-      for(const id of this.threeRows?[]:['followingPlayer','scoreOnlyControls']){
+      for(const id of this.threeRows||(portrait&&this.continuous)?[]:['followingPlayer','scoreOnlyControls']){
         const rect=document.getElementById(id)?.getBoundingClientRect();
         if(rect?.height&&rect.top>visibleTop&&rect.top<visibleBottom)visibleBottom=rect.top-16;
       }
+      if(portrait&&(force||!this.wasPlaying||!this.opening))this.prepareOpening(center-visibleTop,center);
+      const paper=box.parentElement.getBoundingClientRect(),crop=this.continuous?this.crops.get(m.page):{top:0,span:1},system=this.systems.get(m);
+      const pageY=y=>paper.top+(y-crop.top)/crop.span*paper.height;
+      const top=pageY(system.top),bottom=pageY(system.bottom);
       // A measure change within one row should not restart a scroll.
       if(newSystem||!this.wasPlaying||force||(!this.frame&&(top<visibleTop-1||bottom>visibleBottom+1))){
         const row=this.rows.indexOf(system);
-        const center=(viewport?.offsetTop||0)+(viewport?.height||window.innerHeight)/2;
         let delta=followScrollDelta(top,bottom,visibleTop,visibleBottom,pageY(middle(system)),center);
-        if(row===0){
+        if(portrait&&system.page===this.opening.page&&system.y<=this.opening.y){
+          delta=pageY(middle(this.opening))-center;
+        }else if(!portrait&&row===0){
           const second=this.threeRows&&this.rows[1];
           delta=second&&second.page===m.page?Math.min(top-visibleTop,pageY(middle(second))-center):top-visibleTop;
         }
-        if(this.threeRows)this.frameRows(row,Math.max(-window.scrollY,delta));
+        if(this.threeRows||(portrait&&this.continuous))this.frameRows(row,Math.max(-window.scrollY,delta));
         this.moveTo(delta,playing&&this.wasPlaying&&newSystem&&!force);
       }
       document.getElementById('pageSelect').value=String(m.page);
