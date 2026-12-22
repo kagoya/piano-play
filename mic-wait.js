@@ -1,4 +1,5 @@
 import {countInPlan} from './count-in.js';
+import {PianoInput} from './piano-input.js';
 
 export const noteName=p=>['ド','ド♯','レ','レ♯','ミ','ファ','ファ♯','ソ','ソ♯','ラ','ラ♯','シ'][p%12]+(Math.floor(p/12)-1);
 export function practiceTargets(notes,hand='right'){
@@ -16,16 +17,17 @@ export function practiceTargets(notes,hand='right'){
 
 // Peak interpolation retains octave information. Remove energy explained by
 // lower fundamentals before treating a piano overtone as another pressed key.
-export function spectralPitches(db,sampleRate,fftSize,floor=-72){
+export function spectralPitches(db,sampleRate,fftSize,floor=-72,peaks=null){
   let peak=-Infinity;for(let i=1;i<db.length;i++)if(db[i]>peak)peak=db[i];
   const threshold=Math.max(floor,peak-26),candidates=new Map();
   if(peak<floor)return candidates;
   for(let i=2;i<db.length-1;i++){
-    if(db[i]<threshold||db[i]<db[i-1]||db[i]<=db[i+1])continue;
+    if(db[i]<(peaks?floor:threshold)||db[i]<db[i-1]||db[i]<=db[i+1])continue;
     const den=db[i-1]-2*db[i]+db[i+1],shift=den?Math.max(-.5,Math.min(.5,.5*(db[i-1]-db[i+1])/den)):0;
     const frequency=(i+shift)*sampleRate/fftSize,midi=69+12*Math.log2(frequency/440),pitch=Math.round(midi);
     if(!Number.isFinite(midi)||pitch<21||pitch>108||Math.abs(midi-pitch)>.38)continue;
-    candidates.set(pitch,Math.max(candidates.get(pitch)||0,10**(db[i]/20)));
+    if(peaks&&db[i]>(peaks.get(pitch)??-Infinity))peaks.set(pitch,db[i]);
+    if(db[i]>=threshold)candidates.set(pitch,Math.max(candidates.get(pitch)||0,10**(db[i]/20)));
   }
   const result=new Map(),minimum=10**(threshold/20),strongBass=10**((peak-12)/20);
   for(const [p,amplitude]of [...candidates].sort((a,b)=>a[0]-b[0])){
@@ -50,9 +52,17 @@ export function spectralPitches(db,sampleRate,fftSize,floor=-72){
 export class AttackMatcher{
   constructor(){this.previous=new Map();this.attacks=new Map();this.target=null;}
   arm(target,now){this.target=target;this.armed=now;this.hits=new Set();this.stable=new Map();this.lastSeen=new Map();}
-  feed(levels,now){
-    for(const [p,value]of levels){const old=this.previous.get(p)||0;if(value>old*1.8)this.attacks.set(p,now);}
-    this.previous=new Map(levels);
+  feed(levels,now,frame){
+    for(const [p,value]of levels){
+      const fresh=frame?frame.onsets.has(p):value>(this.previous.get(p)||0)*1.8;
+      if(fresh){
+        this.attacks.set(p,now);
+        // A second rise must satisfy its own stability period. It cannot
+        // inherit the time already spent assessing a fading predecessor.
+        if(frame&&!this.hits?.has(p))this.stable?.delete(p);
+      }
+    }
+    if(!frame)this.previous=new Map(levels);
     if(!this.target)return false;
     // Never accumulate a chord from separate, already released subsets.
     this.hits.clear();
@@ -63,13 +73,15 @@ export class AttackMatcher{
         this.lastSeen.set(p,now);
         // A piano attack briefly spreads energy into neighbouring bins.
         // Let that transient settle before crediting a multi-note chord.
-        if(now-this.stable.get(p)>=(this.target.pitches.length>=3 ? .115 : .05))this.hits.add(p);
+        const settle=frame?.settle.get(p)??(this.target.pitches.length>=3 ? .115 : .05);
+        if(now-this.stable.get(p)>=settle)this.hits.add(p);
       }else if(now-this.lastSeen.get(p)>.04){
         // A momentary dip may preserve the stability timer, but the pitch
         // itself is never credited in a frame where it is absent.
         this.stable.delete(p);
       }
     }
+    if(this.hits.size===this.target.pitches.length&&frame?.foreground===false)this.hits.clear();
     return this.hits.size===this.target.pitches.length;
   }
 }
@@ -94,7 +106,9 @@ export class MicrophonePractice{
     if(generation!==p.generation){stream.getTracks().forEach(t=>t.stop());return false;}
     this.stream=stream;
     try{
-      this.source=p.ctx.createMediaStreamSource(stream);this.analyser=p.ctx.createAnalyser();this.analyser.fftSize=16384;this.analyser.smoothingTimeConstant=0;
+      this.source=p.ctx.createMediaStreamSource(stream);this.analyser=p.ctx.createAnalyser();
+      this.analyser.fftSize=p.ctx.sampleRate>64000?16384:8192;this.analyser.smoothingTimeConstant=0;
+      this.input=new PianoInput(p.ctx.sampleRate,this.analyser.fftSize);
       this.source.connect(this.analyser); // Never connect microphone audio to speakers.
       this.spectrum=new Float32Array(this.analyser.frequencyBinCount);this.wave=new Float32Array(2048);
       for(const track of stream.getAudioTracks())track.addEventListener('ended',()=>{if(this.stream===stream){p.pause();p.signal('interrupted');}});
@@ -108,7 +122,8 @@ export class MicrophonePractice{
     const plan=withCountIn?countInPlan(p.countInBars,p.rate,p.timingAt(p.base)):null;
     this.plan=plan?{...plan,start:now+.06}:null;this.start=now+.06+(plan?.duration||0);
     if(plan)for(let i=0;i<plan.totalBeats;i++)p.countClick(this.plan.start+i*plan.beatSeconds,i%plan.beats===0);
-    this.clock.reset(p.base,this.start,p.rate);const previous=this.matcher?.previous;this.matcher=new AttackMatcher();if(previous)this.matcher.previous=previous;this.armedTarget=null;this.status='次の音を弾いてください';this.readyAt=this.start+(plan ? .4 : .12);
+    this.clock.reset(p.base,this.start,p.rate);this.matcher=new AttackMatcher();this.armedTarget=null;
+    this.status='次の音を弾いてください';this.readyAt=this.start+.10;
   }
   position(){return this.clock?.position(this.player.ctx.currentTime)??this.player.base;}
   get matched(){return this.feedback?.target===this.clock?.target?this.feedback?.pitches||[]:[];}
@@ -127,23 +142,31 @@ export class MicrophonePractice{
     const i=Math.max(0,Math.min(p.totalBeats-1,Math.floor((now-p.start)/p.beatSeconds)));return {...p,beat:i%p.beats+1,bar:Math.floor(i/p.beats)+1};
   }
   tick(){
-    const p=this.player,now=p.ctx.currentTime;if(now<this.start||!this.analyser)return;
+    const p=this.player,now=p.ctx.currentTime;if(now<this.start-.15||!this.analyser)return;
     this.analyser.getFloatFrequencyData(this.spectrum);this.analyser.getFloatTimeDomainData(this.wave);
     let sum=0;for(const x of this.wave)sum+=x*x;this.level=Math.min(1,Math.sqrt(sum/this.wave.length)*12);
-    const target=this.clock.target;
-    const levels=spectralPitches(this.spectrum,p.ctx.sampleRate,this.analyser.fftSize,this.floor);
-    // Reject harmonics using the full spectrum first, then restrict the
-    // matcher and its readout to the notes in the selected staff(s).
+    const target=now>=this.start?this.clock.target:null;
+    const peaks=new Map(),sources=spectralPitches(this.spectrum,p.ctx.sampleRate,this.analyser.fftSize,this.floor,peaks);
+    const next=this.clock.targets[this.clock.index+1];
+    const gap=target&&next?(next.t-target.t)/p.rate:Infinity;
+    const frame=this.input.listen(this.spectrum,peaks,sources,target,now,this.floor,gap);
+    if(now<this.start)return;
+    const {levels}=frame;
     this.detected=target?target.pitches.filter(pitch=>levels.has(pitch)):[];
-    const armed=target&&this.position()>=target.t-.10?target:null;
+    const armed=target&&this.position()>=target.t-.16*p.rate?target:null;
     if(armed!==this.armedTarget){this.matcher.arm(armed,now);this.armedTarget=armed;}
-    const matched=this.matcher.feed(levels,now);
+    const matched=this.matcher.feed(levels,now,frame);
     if(this.feedback?.complete&&now>this.feedback.until)this.feedback=null;
-    if(target&&this.position()>=target.t-.025){
+    if(target&&this.position()>=target.t-.05*p.rate){
       this.status=now<this.readyAt?'マイクを準備中':'この音を弾くまで待っています';
       if(now>=this.readyAt){
         this.showHits(target,now,matched);
-        if(matched){this.clock.accept(now);this.matcher.attacks.clear();this.status='OK';}
+        if(matched){
+          // The verification interval is already part of the performance.
+          // Don't add it to every beat, especially in a run of short notes.
+          const onset=Math.max(...target.pitches.map(k=>this.matcher.stable.get(k)));
+          this.clock.accept(Math.max(onset,now-.15));this.matcher.attacks.clear();this.status='OK';
+        }
         else if(this.matched.length)this.status=`${this.matched.length} / ${target.pitches.length} 音一致`;
       }
     }else this.status='次の音へ進んでいます';
@@ -154,6 +177,6 @@ export class MicrophonePractice{
   }
   skip(){if(this.player.playing&&this.clock?.target){this.feedback=null;this.clock.accept(this.player.ctx.currentTime);this.matcher.attacks.clear();this.player.signal('tick');}}
   close(){
-    const stream=this.stream;this.stream=null;stream?.getTracks().forEach(t=>t.stop());this.source?.disconnect();this.analyser?.disconnect();this.source=null;this.analyser=null;this.level=0;this.detected=[];this.feedback=null;this.status='停止中';this.plan=null;this.clock=null;this.matcher=null;
+    const stream=this.stream;this.stream=null;stream?.getTracks().forEach(t=>t.stop());this.source?.disconnect();this.analyser?.disconnect();this.source=null;this.analyser=null;this.input=null;this.level=0;this.detected=[];this.feedback=null;this.status='停止中';this.plan=null;this.clock=null;this.matcher=null;
   }
 }
