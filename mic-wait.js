@@ -123,6 +123,7 @@ export class MicrophonePractice{
     this.plan=plan?{...plan,start:now+.06}:null;this.start=now+.06+(plan?.duration||0);
     if(plan)for(let i=0;i<plan.totalBeats;i++)p.countClick(this.plan.start+i*plan.beatSeconds,i%plan.beats===0);
     this.clock.reset(p.base,this.start,p.rate);this.matcher=new AttackMatcher();this.armedTarget=null;
+    this.input.nextAttack(now);
     this.status='次の音を弾いてください';this.readyAt=this.start+.10;
   }
   position(){return this.clock?.position(this.player.ctx.currentTime)??this.player.base;}
@@ -132,7 +133,7 @@ export class MicrophonePractice{
   updateHeld(now){
     const pos=this.clock.position(now),notes=[];
     for(const tone of this.input.sounding.values()){
-      if(tone.start<this.start||now-tone.start<.22||pos>=tone.end)continue;
+      if(tone.start<this.start||now-tone.start<.22)continue;
       for(const n of tone.notes)if(pos<n[0]+n[1])notes.push(n);
     }
     if(notes.length!==this.heldNotes.length||notes.some((n,i)=>this.heldNotes[i]!==n))this.heldNotes=notes;
@@ -162,18 +163,17 @@ export class MicrophonePractice{
     let sum=0;for(const x of this.wave)sum+=x*x;this.level=Math.min(1,Math.sqrt(sum/this.wave.length)*12);
     const target=now>=this.start?this.clock.target:null;
     const peaks=new Map(),sources=spectralPitches(this.spectrum,p.ctx.sampleRate,this.analyser.fftSize,this.floor,peaks);
-    const next=this.clock.targets[this.clock.index+1];
-    const gap=target&&next?(next.t-target.t)/p.rate:Infinity;
-    const frame=this.input.listen(this.spectrum,peaks,sources,target,now,this.floor,gap,this.hand);
+    const frame=this.input.listen(this.spectrum,peaks,sources,target,now,this.floor,this.hand);
     if(now<this.start)return;
     const {levels}=frame;
     this.detected=target?target.pitches.filter(pitch=>levels.has(pitch)):[];
-    const armed=target&&this.position()>=target.t-.16*p.rate?target:null;
-    if(armed!==this.armedTarget){this.matcher.arm(armed,now);this.armedTarget=armed;}
+    // Tempo moves the cursor between attacks. The next written attack is
+    // eligible immediately, including after a whole note played briefly.
+    if(target!==this.armedTarget){this.matcher.arm(target,now);this.armedTarget=target;}
     const matched=this.matcher.feed(levels,now,frame);
     if(this.feedback?.complete&&now>this.feedback.until)this.feedback=null;
-    if(target&&this.position()>=target.t-.05*p.rate){
-      this.status=now<this.readyAt?'マイクを準備中':'この音を弾くまで待っています';
+    if(target){
+      this.status=now<this.readyAt?'マイクを準備中':this.position()<target.t-.002?'次の音を弾いてください':'この音を弾くまで待っています';
       if(now>=this.readyAt){
         this.showHits(target,now,matched);
         if(matched){
@@ -183,7 +183,11 @@ export class MicrophonePractice{
           this.input.consume(target,now);
           this.clock.accept(Math.max(onset,now-.22));this.matcher.attacks.clear();this.status='OK';
         }
-        else if(this.matched.length)this.status=`${this.matched.length} / ${target.pitches.length} 音一致`;
+        else if(this.matched.length){
+          // Show an early partial chord at its own column and wait there.
+          if(this.position()<target.t){this.clock.base=target.t;this.clock.anchor=now;}
+          this.status=`${this.matched.length} / ${target.pitches.length} 音一致`;
+        }
       }
     }else this.status='次の音へ進んでいます';
     this.updateHeld(now);
@@ -192,7 +196,7 @@ export class MicrophonePractice{
       else{p.pause();p.base=p.duration;p.signal('ended');p.signal('change');}
     }
   }
-  skip(){if(this.player.playing&&this.clock?.target){this.feedback=null;this.clock.accept(this.player.ctx.currentTime);this.matcher.attacks.clear();this.player.signal('tick');}}
+  skip(){if(this.player.playing&&this.clock?.target){const now=this.player.ctx.currentTime;this.feedback=null;this.input.nextAttack(now);this.clock.accept(now);this.matcher.attacks.clear();this.player.signal('tick');}}
   close(){
     this.heldNotes=[];
     const stream=this.stream;this.stream=null;stream?.getTracks().forEach(t=>t.stop());this.source?.disconnect();this.analyser?.disconnect();this.source=null;this.analyser=null;this.input=null;this.level=0;this.detected=[];this.feedback=null;this.status='停止中';this.plan=null;this.clock=null;this.matcher=null;

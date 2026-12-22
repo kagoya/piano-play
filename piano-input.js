@@ -3,22 +3,33 @@
 // The partials can support a fundamental, but can never replace it.
 const hz=p=>440*2**((p-69)/12);
 const level=(a,i)=>Math.max(-120,a[i]??-Infinity);
+// Brightening only the even partials, for instance, can be an octave
+// played by the other hand over a still ringing bass note.
+const independent=orders=>orders.length>=2&&![2,3].some(k=>orders.every(h=>h%k===0));
 export class PianoInput {
   constructor(rate,size) {
     this.scale=size/rate;
     this.frames=[];
     this.strikes=new Map();
     this.sounding=new Map();
+    this.after=-Infinity;
     this.soundStart=null;
+  }
+  nextAttack(now){
+    // Don't reuse the quiet frames before the last chord to infer an
+    // attack in the next chord, even when their pitches are different.
+    this.after=now;
+    this.strikes.clear();
   }
   // A strike belongs to one score event. Track the resonance by pitch
   // even while the next targets belong to the other hand.
   consume(target,now){
+    // An attack can still be building when the pitch is confirmed.
+    // Leave the next analysis frame out of the new rise baseline.
+    this.nextAttack(now+.02);
     for(const p of target.pitches){
       const notes=target.notes.filter(n=>n[2]===p);
-      const end=Math.max(...notes.map(n=>n[0]+n[1]));
-      this.sounding.set(p,{last:now,start:now,notes,end,duration:end-target.t,bin:Math.round(hz(p)*this.scale)});
-      this.strikes.delete(p);
+      this.sounding.set(p,{last:now,start:now,notes,bin:Math.round(hz(p)*this.scale)});
     }
   }
   trackSustain(db,peaks,now,floor){
@@ -29,14 +40,33 @@ export class PianoInput {
       if(now-tone.last>.14)this.sounding.delete(p);
     }
   }
-  restruck(p,partials,now,floor){
+  restruck(p,partials,rise,now,floor){
     const tone=this.sounding.get(p);
     if(!tone)return true;
-    // Fast repeated notes can sound before the old strings die away.
-    // Use the short attack detector for them, but never spend a single
-    // hammer attack twice, even when the next group arrives immediately.
+    // Don't spend the same hammer attack twice. Use the signal alone
+    // to judge a re-strike, regardless of the written length or tempo.
     if(now-tone.start<.075)return false;
-    if(tone.duration<.85&&now-tone.start<1)return true;
+    // Detached repeats can have clear gaps shorter than the decay
+    // tracker. A fresh attack rises out of that gap across several bands.
+    const silent=partials[0]-rise[0]<=floor;
+    if(now-tone.start<.6&&rise[0]>=11&&(silent||rise[1]>3&&partials[1]>floor+2))return true;
+    // When the hammer falls again on a ringing string the upper
+    // partials often return much faster than the fundamental. A simple
+    // change in gain would brighten all bands by the same amount.
+    if(p>=60&&rise[0]>2.5&&now-tone.start<.9){
+      const overtones=rise.slice(1).filter((v,i)=>partials[i+1]>floor-4);
+      const faintSecond=partials[1]>floor&&partials[1]<partials[0]-24;
+      if(faintSecond&&rise[0]>=9&&rise[1]>=6)return true;
+      if(overtones.some(v=>v>=4&&v>rise[0]+1))return true;
+      if(rise[0]>=6&&overtones.some(v=>v>=6)&&overtones.some(v=>v<1))return true;
+    }
+    if(p<60){
+      const strong=[];
+      for(let i=1;i<partials.length;i++){
+        if(partials[i]>Math.max(partials[0],floor+6)&&rise[i]>7)strong.push(i+1);
+      }
+      if(independent(strong))return true;
+    }
     // A trough alone is unreliable on sustained notes. Compare the new
     // energy with the earlier envelope, excluding the current attack,
     // and require a sharp rise in the fundamental or several partials.
@@ -59,12 +89,9 @@ export class PianoInput {
         bright.push(i+1);
       }
     }
-    // Brightening only the even partials, for instance, can be an
-    // octave played by the other hand over a still ringing bass note.
-    const independent=orders=>![2,3].some(k=>orders.every(h=>h%k===0));
-    return bright.length>=2&&independent(bright)||renewed.length>=3&&independent(renewed);
+    return independent(bright)||renewed.length>=3&&independent(renewed);
   }
-  listen(db,peaks,sources,target,now,floor,gap,hand='both') {
+  listen(db,peaks,sources,target,now,floor,hand='both') {
     const levels=new Map(),onsets=new Set(),settle=new Map();
     const history=this.frames;
     // A slow redraw is not a release. Keep one reference frame across a
@@ -90,13 +117,16 @@ export class PianoInput {
         const bin=Math.round(freq*h);
         const value=level(db,bin);
         let low=value;
-        for(const frame of history)if(frame.t<=now-.025&&(frame.t>=now-.145||frame.t===previous)&&bin<frame.db.length)low=Math.min(low,level(frame.db,bin));
+        for(const frame of history)if(frame.t>=this.after&&frame.t<=now-.025&&(frame.t>=now-.145||frame.t===previous)&&bin<frame.db.length)low=Math.min(low,level(frame.db,bin));
         partials.push(value);rise.push(value-low);
       }
       const bass=p<=59;
       const support=partials.slice(1).filter(a=>a>=Math.max(floor+4,loud-31)).length;
       const weakBass=bass&&(support>=2 || support>0 && partials[2]>fundamental+4 && fundamental>=floor+5);
       if(fundamental<loud-(weakBass?43:26))continue;
+      // Near the noise floor, a melody can supply both the second and
+      // third partials. Look for independent bass energy before credit.
+      if(hand==='left'&&fundamental<floor+5&&fundamental<loud-18&&partials[4]<floor+3)continue;
       if(p<45&&fundamental<loud-14&&!support)continue;
       // A harmonic of a held lower key isn't a second keystroke. Where
       // spectra overlap, look for an independent, dominant upper voice.
@@ -117,7 +147,7 @@ export class PianoInput {
       const harmonicRise=partials.slice(1).filter((a,i)=>a>Math.max(floor,loud-32)&&rise[i+1]>7).length>=2;
       const rising=rise[0]>=6 || (rise[0]>2.5&&rise[1]>=4.25) ||
         (harmonicRise&&(bass||rise[0]>1));
-      if(rising&&(!before||now-before.time>.155)&&this.restruck(p,partials,now,floor)){
+      if(rising&&(!before||now-before.time>.155)&&this.restruck(p,partials,rise,now,floor)){
         const quiet=history.some(f=>f.t>=now-.145&&f.loud<=floor+2);
         this.strikes.set(p,{time:now,quiet,peak:fundamental,last:now});
         onsets.add(p);
@@ -127,15 +157,14 @@ export class PianoInput {
       strike.last=now;
       strike.peak=Math.max(strike.peak,fundamental);
       if(now-strike.time<.28&&fundamental<strike.peak-10&&voice<loud-5)continue;
-      // After silence a returning reverb tail can briefly look like a
-      // strike. Wait for it to settle where the score allows that time.
-      let delay=weakBass ? .03 : .052;
-      if(gap<.16)delay=.04;
-      else if(strike.quiet&&!bass&&gap>.25)delay=Math.min(.2,gap*.6);
-      // The first few frames of a hammer strike are broadband. The low
-      // peaks must still exist once the attack has resolved. Count from
-      // the start of the sound so a later, soft bass isn't delayed twice.
-      const transient=bass&&this.soundStart!==null&&now-this.soundStart<.12;
+      // Only confirm that the pitch has emerged from the hammer noise.
+      // Clear bass attacks can be recognized even when released quickly.
+      const delay=weakBass ? .03 : strike.quiet ? .072 : .052;
+      const clearBass=sources.has(p)&&fundamental>=loud-13&&support>=2;
+      // A weak treble peak returning from silence may be a reverb tail.
+      const uncertain=strike.quiet&&strike.peak<floor+32&&partials[1]<fundamental;
+      const guard=bass ? (clearBass ? .055 : .12) : (uncertain ? .16 : 0);
+      const transient=this.soundStart!==null&&now-this.soundStart<guard;
       settle.set(p,transient?Infinity:delay);
       levels.set(p,10**(fundamental/20));
       strongest=Math.max(strongest,voice);
