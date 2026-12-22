@@ -1,5 +1,5 @@
 import {countInPlan} from './count-in.js';
-import {PianoInput} from './piano-input.js';
+import {PianoInput,InputSensitivity} from './piano-input.js';
 
 export const noteName=p=>['ド','ド♯','レ','レ♯','ミ','ファ','ファ♯','ソ','ソ♯','ラ','ラ♯','シ'][p%12]+(Math.floor(p/12)-1);
 export function practiceTargets(notes,hand='right'){
@@ -17,12 +17,17 @@ export function practiceTargets(notes,hand='right'){
 
 // Peak interpolation retains octave information. Remove energy explained by
 // lower fundamentals before treating a piano overtone as another pressed key.
-export function spectralPitches(db,sampleRate,fftSize,floor=-72,peaks=null){
-  let peak=-Infinity;for(let i=1;i<db.length;i++)if(db[i]>peak)peak=db[i];
+export function spectralPitches(db,sampleRate,fftSize,floor=-72,peaks=null,filter=null){
+  let peak=-Infinity;
+  const from=filter?.from??2,to=filter?.to??db.length-2;
+  if(filter){
+    floor=Math.max(floor,filter.gate);
+    peak=filter.currentPeak;
+  }else for(let i=1;i<db.length;i++)if(db[i]>peak)peak=db[i];
   const threshold=Math.max(floor,peak-26),candidates=new Map();
   if(peak<floor)return candidates;
-  for(let i=2;i<db.length-1;i++){
-    if(db[i]<(peaks?floor:threshold)||db[i]<db[i-1]||db[i]<=db[i+1])continue;
+  for(let i=from;i<=to;i++){
+    if(db[i]<(peaks?floor:threshold)||db[i]<db[i-1]||db[i]<=db[i+1]||filter?.excluded[i])continue;
     const den=db[i-1]-2*db[i]+db[i+1],shift=den?Math.max(-.5,Math.min(.5,.5*(db[i-1]-db[i+1])/den)):0;
     const frequency=(i+shift)*sampleRate/fftSize,midi=69+12*Math.log2(frequency/440),pitch=Math.round(midi);
     if(!Number.isFinite(midi)||pitch<21||pitch>108||Math.abs(midi-pitch)>.38)continue;
@@ -98,7 +103,7 @@ export class WaitClock{
 // for the player. Brief noise at the attack should not light a whole scale.
 export class LivePitchTracker{
   constructor(){this.tones=new Map();this.pitches=[];}
-  clear(){this.tones.clear();if(this.pitches.length)this.pitches=[];}
+  clear(){this.tones.clear();this.previous=null;if(this.pitches.length)this.pitches=[];}
   update(sources,peaks,now,floor){
     const strongest=Math.max(floor,...peaks.values());
     const at=p=>peaks.get(p)??-Infinity;
@@ -131,12 +136,13 @@ export class LivePitchTracker{
         return !extra;
       }))continue;
       roots.push(p);
-      if(tone&&now-tone.last<(tone.on ? .11 : .055)){
+      if(tone&&(now-tone.last<(tone.on ? .11 : .055)||tone.last===this.previous&&now-tone.last<=.18)){
         tone.last=now;tone.db=db;
         if(peaks.has(p))tone.fundamental=now;
         if(now-tone.first>=.075)tone.on=true;
       }else if(peaks.has(p)||deep)this.tones.set(p,{first:now,last:now,fundamental:now,db,on:false});
     }
+    this.previous=now;
     const audible=[];
     for(const [p,tone] of this.tones){
       if(now-tone.last>(tone.on ? .10 : .05))this.tones.delete(p);
@@ -149,7 +155,14 @@ export class LivePitchTracker{
 }
 
 export class MicrophonePractice{
-  constructor(player){this.player=player;this.hand='both';this.floor=-72;this.status='停止中';this.level=0;this.db=-Infinity;this.detected=[];this.heldNotes=[];this.pending=false;this.monitor=new LivePitchTracker();}
+  constructor(player){this.player=player;this.hand='both';this.sensitivity='auto';this.floor=-72;this.status='停止中';this.level=0;this.db=-Infinity;this.detected=[];this.heldNotes=[];this.pending=false;this.monitor=new LivePitchTracker();}
+  get adaptive(){return this.sensitivity==='auto'||this.sensitivity==='far';}
+  get boost(){return this.adaptive&&this.stream?this.filter.gain:0;}
+  readPitches(){
+    const peaks=new Map();
+    const sources=spectralPitches(this.spectrum,this.player.ctx.sampleRate,this.analyser.fftSize,this.floor,peaks,this.adaptive?this.filter:null);
+    return {peaks,sources};
+  }
   async open(generation,standard=false){
     const p=this.player;
     if(!navigator.mediaDevices?.getUserMedia)throw Error('マイク入力に対応したSafariで、HTTPSのアプリを開いてください。');
@@ -175,6 +188,7 @@ export class MicrophonePractice{
       this.source=p.ctx.createMediaStreamSource(stream);this.analyser=p.ctx.createAnalyser();
       this.analyser.fftSize=p.ctx.sampleRate>64000?16384:8192;this.analyser.smoothingTimeConstant=0;
       this.input=new PianoInput(p.ctx.sampleRate,this.analyser.fftSize);
+      this.filter=new InputSensitivity(p.ctx.sampleRate,this.analyser.fftSize);
       this.source.connect(this.analyser);
       // Keep the graph rendering even without piano playback. The mic
       // branch has zero gain before it reaches the audio destination.
@@ -218,16 +232,18 @@ export class MicrophonePractice{
     if(!Number.isFinite(db)){
       for(const v of this.spectrum)if(v>db&&Number.isFinite(v))db=v;
     }
-    if(db>-90)this.signalAt=now;
+    this.floor=this.adaptive?this.filter.update(this.spectrum,ctx.currentTime,this.sensitivity):Number(this.sensitivity);
+    const faint=this.adaptive&&this.filter.currentPeak>=this.floor&&Number.isFinite(db);
+    if(db>-90||faint)this.signalAt=now;
     // Hold a brief keystroke for 100 ms, then decay at 80 dB/second.
     const fall=Math.max(0,now-this.peakAt-100)*.08;
     this.db=Math.max(db,this.db-fall);
     if(db===this.db)this.peakAt=now;
     else if(fall>0)this.peakAt=now-100;
-    this.level=Math.max(0,Math.min(1,(this.db+90)/80));
+    this.level=Math.max(faint ? .01 : 0,Math.min(1,(this.db+90)/80));
     this.inputState=now-this.signalAt>2500?'入力なし':this.level>0?'入力あり':'入力待ち';
     if(this.player.testing){
-      const peaks=new Map(),sources=spectralPitches(this.spectrum,ctx.sampleRate,this.analyser.fftSize,this.floor,peaks);
+      const {peaks,sources}=this.readPitches();
       this.monitor.update(sources,peaks,ctx.currentTime,this.floor);
     }
     return true;
@@ -284,7 +300,7 @@ export class MicrophonePractice{
     }
     if(now<this.start-.15)return;
     const target=now>=this.start?this.clock.target:null;
-    const peaks=new Map(),sources=spectralPitches(this.spectrum,p.ctx.sampleRate,this.analyser.fftSize,this.floor,peaks);
+    const {peaks,sources}=this.readPitches();
     const frame=this.input.listen(this.spectrum,peaks,sources,target,now,this.floor,this.hand);
     if(now<this.start)return;
     const {levels}=frame;
@@ -321,7 +337,7 @@ export class MicrophonePractice{
   }
   skip(){if(this.player.playing&&this.clock?.target){const now=this.player.ctx.currentTime;this.feedback=null;this.input.nextAttack(now);this.clock.accept(now);this.matcher.attacks.clear();this.player.signal('tick');}}
   close(){
-    this.heldNotes=[];this.monitor.clear();
+    this.heldNotes=[];this.monitor.clear();this.filter=null;
     this.sink?.disconnect();this.sink=null;this.track=null;this.pending=false;
     this.db=-Infinity;this.inputState='';this.problem='';this.wave=null;this.spectrum=null;
     const stream=this.stream;this.stream=null;stream?.getTracks().forEach(t=>t.stop());this.source?.disconnect();this.analyser?.disconnect();this.source=null;this.analyser=null;this.input=null;this.level=0;this.detected=[];this.feedback=null;this.status='停止中';this.plan=null;this.clock=null;this.matcher=null;

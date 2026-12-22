@@ -83,6 +83,7 @@ body.score-only .score-paper .note-overlay{top:var(--crop-shift)}
 .mic-tools button{min-height:44px;font-size:12px}
 #micTest{border-color:#9cb6a4;background:#f8fbf6}
 #micAdvice{color:#4e655a;font-size:12px}
+#micBoost{font-size:12px;font-weight:600;color:#085b7c;font-variant-numeric:tabular-nums;background:#e8f5fa;padding:6px 10px;border-radius:8px;white-space:nowrap;min-width:9em;text-align:center}
 #micPanel.problem #micAdvice,#micPanel.problem #inputState{color:#983a21}
 #micPanel.problem #micRetry{border-color:#b6725c}
 #micBadge{display:none}

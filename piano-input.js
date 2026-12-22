@@ -6,6 +6,92 @@ const level=(a,i)=>Math.max(-120,a[i]??-Infinity);
 // Brightening only the even partials, for instance, can be an octave
 // played by the other hand over a still ringing bass note.
 const independent=orders=>orders.length>=2&&![2,3].some(k=>orders.every(h=>h%k===0));
+
+// Adjust the analysis threshold, never the audio output. Staying in dB
+// keeps the original attack slope and the level difference between keys.
+export class InputSensitivity {
+  constructor(rate,size){
+    const scale=size/rate;
+    this.from=Math.max(2,Math.round(26*scale));
+    this.to=Math.min(size/2-2,Math.ceil(4320*scale));
+    this.low=Math.ceil(300*scale);
+    this.histogram=new Uint16Array(145);
+    this.initial=new Float32Array(this.low).fill(-Infinity);
+    this.steady=new Float32Array(this.low).fill(-Infinity);
+    this.since=new Float64Array(this.low);
+    this.present=new Float64Array(this.low);
+    this.background=new Float32Array(this.low).fill(-Infinity);
+    this.original=new Float32Array(this.low+2);
+    this.prior=new Float32Array(this.to+1).fill(-Infinity);
+    this.excluded=new Uint8Array(this.to+1);
+    this.peak=-Infinity;this.gain=0;this.noise=-Infinity;
+  }
+  update(db,now,mode){
+    const dt=Math.max(0,Math.min(.25,now-(this.last??now)));
+    this.last=now;this.start??=now;
+    // A low fan or mains hum can be much louder than the distant piano.
+    // Ignore only stable low peaks. A fresh increase lets the key through.
+    for(let i=this.from;i<this.low;i++){
+      const value=db[i];
+      // A key played just after opening the mic can be as steady as a
+      // fan. Only learn quiet frequencies already present at startup.
+      if(now-this.start<.15)this.initial[i]=Math.max(this.initial[i],value);
+      if(!Number.isFinite(value)||Math.abs(value-this.steady[i])>2.5){
+        this.steady[i]=value;this.since[i]=now;
+      }else if(value<-46&&value<=this.initial[i]+12&&
+               this.since[i]-this.start<.38&&now-this.since[i]>.24){
+        this.background[i]=this.steady[i]+4;
+        this.present[i]=now;
+      }
+      // Phase cancellation and dropped frames can briefly hide the fan.
+      // Wait for a sustained drop before clearing the room estimate.
+      if(value>=this.background[i]-12)this.present[i]=now;
+      else if(now-this.present[i]>.45)this.background[i]=-Infinity;
+    }
+    // Estimate broadband noise from a lower percentile across frequencies.
+    // Peaks and harmonics occupy only a small part of this range.
+    const counts=this.histogram;counts.fill(0);
+    let count=0;
+    for(let i=this.low;i<=this.to;i+=3){
+      counts[Math.max(0,Math.min(144,Math.round(db[i])+144))]++;count++;
+    }
+    let index=0,rank=Math.ceil(count*.35);
+    while(index<144&&(rank-=counts[index])>0)index++;
+    this.noise=index-144;
+    this.gate=this.noise+10;
+    // Remove the whole footprint of steady hum before interpolating
+    // nearby pitches. Its shoulders otherwise pull quiet bass notes flat.
+    this.original.set(db.subarray(0,this.original.length));
+    for(let i=this.from;i<this.low;i++){
+      if(db[i]<=this.background[i])db[i]=Math.min(db[i],this.noise);
+    }
+    let peak=-Infinity;
+    for(let i=this.from;i<=this.to;i++){
+      const value=db[i];
+      // Close to the noise floor, require a stable peak across frames
+      // with energy in a neighbouring FFT bin, not a single random spike.
+      const marginal=value<this.gate+6&&(this.prior[i]<this.gate||
+        Math.abs(value-this.prior[i])>5||Math.max(db[i-1],db[i+1])<value-6);
+      // Cutting out a hum must not manufacture a new pitch on its edge.
+      const edge=i<=this.low&&value+1.5<Math.max(this.original[i-1],this.original[i+1]);
+      this.excluded[i]=marginal||edge;
+      this.prior[i]=value;
+      if(value<=peak||value<this.gate||this.excluded[i]||value<db[i-1]||value<db[i+1])continue;
+      peak=value;
+    }
+    this.currentPeak=peak;
+    // Hold the loudest key through its decay. Recover gradually when
+    // playing more softly without turning every fading note back up.
+    if(peak>=this.peak||now-this.start<.31){this.peak=peak;this.at=now;}
+    else if(now-this.at>.85)this.peak-=dt*8;
+    const far=mode==='far';
+    const limit=far?42:36,room=far?50:46;
+    const floor=Math.max(-72-limit,this.peak-room,this.gate);
+    this.gain=Math.max(0,Math.round(-72-floor));
+    return -72-this.gain;
+  }
+}
+
 export class PianoInput {
   constructor(rate,size) {
     this.scale=size/rate;
@@ -24,6 +110,7 @@ export class PianoInput {
   // A strike belongs to one score event. Track the resonance by pitch
   // even while the next targets belong to the other hand.
   consume(target,now){
+    this.lastAccepted=now;
     // An attack can still be building when the pitch is confirmed.
     // Leave the next analysis frame out of the new rise baseline.
     this.nextAttack(now+.02);
@@ -168,7 +255,8 @@ export class PianoInput {
       const delay=weakBass ? .03 : strike.quiet ? .072 : .052;
       const clearBass=sources.has(p)&&fundamental>=loud-13&&support>=2;
       // A weak treble peak returning from silence may be a reverb tail.
-      const uncertain=strike.quiet&&strike.peak<floor+32&&partials[1]<fundamental;
+      const afterGap=this.lastAccepted!=null&&strike.time-this.lastAccepted>.35;
+      const uncertain=strike.quiet&&(strike.peak<floor+32||afterGap)&&partials[1]<fundamental;
       const guard=bass ? (clearBass ? .055 : .12) : (uncertain ? .16 : 0);
       const transient=this.soundStart!==null&&now-this.soundStart<guard;
       settle.set(p,transient?Infinity:delay);
