@@ -79,34 +79,52 @@ body.score-only .score-paper .note-overlay{top:var(--crop-shift)}
 #inputDb{color:#466257;text-align:right;min-width:4.2em;font-variant-numeric:tabular-nums}
 .level-track{position:relative;display:inline-block;flex:0 1 auto;width:clamp(90px,18vw,215px);height:12px;background:#d7e0d5;border-radius:4px;overflow:hidden}
 .level-track meter{position:absolute;width:100%;height:100%;opacity:0}
-.level-bar{display:block;height:100%;background:#108358;transform-origin:left;transform:scaleX(var(--input-level,0))}
+.level-bar{display:block;height:100%;background:#0676ac;transform-origin:left;transform:scaleX(var(--input-level,0))}
 .mic-tools button{min-height:44px;font-size:12px}
 #micTest{border-color:#9cb6a4;background:#f8fbf6}
 #micAdvice{color:#4e655a;font-size:12px}
 #micPanel.problem #micAdvice,#micPanel.problem #inputState{color:#983a21}
 #micPanel.problem #micRetry{border-color:#b6725c}
 #micBadge{display:none}
-body.score-only #micBadge{display:flex;align-items:center;justify-content:center;gap:8px;position:fixed;z-index:49;left:max(8px,env(safe-area-inset-left));top:max(6px,env(safe-area-inset-top));font-size:12px;min-height:32px;padding:6px 10px;color:white;background:#243e37ed;border-radius:10px;pointer-events:none}
+body.score-only #micBadge{--signal:#72e1ff;display:flex;align-items:center;gap:9px;position:fixed;z-index:49;left:max(8px,env(safe-area-inset-left));top:max(8px,env(safe-area-inset-top));font-size:14px;font-weight:600;white-space:nowrap;padding:6px 12px 6px 6px;color:white;background:#203c39;border-radius:24px;pointer-events:none}
+#micBadge .mic-icon{width:32px;height:32px;padding:5px;border-radius:50%;color:#e8f0ef;background:#ffffff24}
+#micBadge.receiving .mic-icon{color:#13383f;background:var(--signal)}
+#badgeState{min-width:4em;text-align:center}
+#badgeLevels{display:flex;align-items:flex-end;justify-content:space-between;width:82px;height:22px}
+#badgeLevels span{width:6%;border-radius:3px;background:#ffffff38}
+#badgeLevels .lit{background:var(--signal)}
 #followInput{font-size:11px;display:flex;align-items:center;gap:7px;margin-top:4px}
-#micBadge .level-track,#followInput .level-track{width:76px;background:#ffffff40;height:9px}
-#micBadge .level-bar,#followInput .level-bar{background:#68edaa}
-#micBadge.problem{padding:2px 3px 2px 10px;background:#813f2b}
-#micBadge.problem .level-track{display:none}
-#badgeRetry{padding:5px 10px;min-height:36px;pointer-events:auto;background:white;color:var(--ink);border-radius:8px;font-weight:600}
-body.score-only:not(.horizontal) #scoreOnlyControls[hidden]+#micBadge:not(.problem){padding:0;min-height:0;top:max(2px,env(safe-area-inset-top))}
+#followInput .level-track{width:76px;background:#ffffff40;height:9px}
+#followInput .level-bar{background:#72e1ff}
+body.score-only #micBadge.problem{padding:3px 3px 3px 6px;background:#813f2b}
+#micBadge.problem #badgeLevels{display:none}
+#badgeRetry{padding:5px 10px;min-height:36px;pointer-events:auto;background:white;color:var(--ink);border-radius:18px;font-weight:600}
+body.score-only:not(.horizontal) #scoreOnlyControls[hidden]+#micBadge:not(.problem){padding:2px 7px 2px 2px;gap:5px;top:max(3px,env(safe-area-inset-top))}
 body.score-only:not(.horizontal) #scoreOnlyControls[hidden]+#micBadge:not(.problem) #badgeState{display:none}
-body.score-only:not(.horizontal) #scoreOnlyControls[hidden]+#micBadge:not(.problem) .level-track{height:5px}
+body.score-only:not(.horizontal) #scoreOnlyControls[hidden]+#micBadge .mic-icon{width:21px;height:21px;padding:3px}
+body.score-only:not(.horizontal) #scoreOnlyControls[hidden]+#micBadge #badgeLevels{width:58px;height:14px}
 body.score-only .toast{z-index:55}
 .score-only-controls{max-height:calc(100dvh - 40px);overflow:auto}
+/* Keep the staff centered and below the microphone even with a safe area above it. */
+#horizontalScore:has(~ #micBadge:not([hidden])) .line-window{
+  --mic-margin:max(60px,52px + env(safe-area-inset-top),env(safe-area-inset-bottom));
+  top:var(--mic-margin);bottom:var(--mic-margin)
+}
+@media(max-height:550px),(max-width:540px){
+  body.score-only #micBadge{top:max(4px,env(safe-area-inset-top));font-size:12px;gap:6px;padding:5px 9px 5px 5px}
+  #micBadge .mic-icon{width:26px;height:26px;padding:4px}
+  #badgeLevels{width:54px;height:18px}
+  #badgeRetry{padding:4px 7px;min-height:34px;font-size:12px}
+  body.score-only:has(#scoreOnlyCount:not([hidden])) #badgeState{display:none}
+}
 @media(orientation:landscape) and (max-height:550px){
   .horizontal .line-window{top:calc(49px + env(safe-area-inset-bottom));bottom:calc(49px + env(safe-area-inset-bottom))}
+  #horizontalScore:has(~ #micBadge:not([hidden])) .line-window{--mic-margin:calc(49px + max(env(safe-area-inset-top),env(safe-area-inset-bottom)))}
   .horizontal .score-only-controls{bottom:max(3px,env(safe-area-inset-bottom));left:max(5px,env(safe-area-inset-left));right:max(5px,env(safe-area-inset-right));margin:auto;transform:none;max-width:none;width:fit-content;max-height:none;overflow:visible;gap:5px;padding:4px 6px;border-radius:11px;font-size:13px;flex-wrap:nowrap}
   .horizontal .score-only-controls button{min-height:38px;padding:6px 9px;border-radius:7px}
   .horizontal .score-only-controls small{display:none}
   .horizontal .score-only-controls .resume-actions,.horizontal #scoreOnlyMic{position:fixed;top:max(3px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);width:max-content;max-width:85vw;background:#243e37ed;border-radius:10px;padding:4px 6px}
-  .horizontal #scoreOnlyMic{font-size:13px;padding:7px 12px;line-height:1.3;max-width:calc(100vw - 2 * max(175px,145px + env(safe-area-inset-left)))}
-  .horizontal #micBadge{top:max(3px,env(safe-area-inset-top));font-size:11px;gap:6px}
-  .horizontal #micBadge .level-track{width:60px}
+  .horizontal #scoreOnlyMic{font-size:13px;padding:7px 12px;line-height:1.3;max-width:calc(100vw - 2 * max(175px,164px + env(safe-area-inset-left)))}
   .horizontal .score-only-controls:has(.resume-actions:not([hidden])) #scoreOnlyMic,.horizontal:has(#scoreOnlyCount:not([hidden])) #scoreOnlyMic{display:none}
   .horizontal .score-only-count{top:5px;min-width:44px;font-size:25px}
   .horizontal .toast{left:auto;right:max(5px,env(safe-area-inset-right));transform:none;font-size:11px;max-width:30%;padding:6px}
