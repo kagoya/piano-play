@@ -7,6 +7,7 @@ import { ScoreOnlyMode } from './score-mode.js';
 import { HorizontalScore } from './horizontal.js';
 import { NoteFeedback, writtenNotes, practiceNotes } from './note-feedback.js';
 import {noteName} from './mic-wait.js';
+import {MicStaff} from './mic-staff.js';
 const $ = id => document.getElementById(id), player = new PianoPlayer();
 function setText(id,text){const el=$(id);if(el.textContent!==text)el.textContent=text;}
 const store = { get(k, fallback) { try { return JSON.parse(localStorage.getItem('piano.' + k)) ?? fallback; } catch { return fallback; } }, set(k, v) { try { localStorage.setItem('piano.' + k, JSON.stringify(v)); } catch {} } };
@@ -112,6 +113,13 @@ async function selectSong(song) {
 }
 const levelBars=document.querySelectorAll('.level-bar');
 const badge=$('micBadge'),levels=$('badgeLevels');
+const micStaff=new MicStaff(),micTools=document.querySelector('.mic-tools');
+function showLiveStaff(){
+  const mic=player.waitPractice;
+  const slot=!player.waitMode||!mic.stream?null:
+    player.testing?micTools:!player.playing?null:scoreMode.active?badge:$('followInput');
+  micStaff.show(slot,mic.monitor.pitches);
+}
 const steps=Number(levels.getAttribute('aria-valuemax'));
 const segments=Array.from({length:steps},(_,i)=>{
   const bar=document.createElement('span');
@@ -133,6 +141,7 @@ function updateMeter(){
   const hide=!player.waitMode||!player.playing;
   $('followInput').hidden=hide;
   if(badge.hidden!==hide)badge.hidden=hide;
+  showLiveStaff();
   if(!player.waitMode){showInputLevel(0);return;}
   const mic=player.waitPractice;
   const active=!!mic.stream&&(player.playing||player.testing);
@@ -156,8 +165,8 @@ function updateMeter(){
   setText('micTest',mic.pending?'キャンセル':player.testing?'テスト終了':'マイクテスト');
   const advice=mic.problem||(mic.pending?'マイクの使用を許可してください。':
     warn?'音を出しても反応しない場合は、ほかの録音アプリを閉じて「再接続」を押してください。':
-    player.testing?'ピアノを弾いて青いバーを確認してください。テストは20秒で終了します。そのまま練習も始められます。':
-    active?'青いメーターは周囲の音にも反応します。楽譜と一致した音符は緑になります。':
+    player.testing?'音量は青いバーに、聞き取った音は小さな五線譜に表示します。テストは20秒で終了します。':
+    active?'小さな五線譜にはマイクが聞き取った音が水色で点灯します。楽譜と一致した音符は緑になります。':
     '「マイクテスト」で入力だけを確認できます。練習中とテスト中にマイクを使います。');
   setText('micAdvice',advice);
 }
@@ -277,7 +286,7 @@ player.addEventListener('tick',()=>{
   // The one-line display moves on every audio frame. The hidden toolbar
   // only needs a periodic refresh while this view is open.
   if(horizontal.active&&performance.now()-lastTransport<90&&feedback.last===player.waitPractice.feedback){
-    if(player.waitMode)showInputLevel(player.waitPractice.level);
+    if(player.waitMode){showInputLevel(player.waitPractice.level);showLiveStaff();}
     horizontal.update(player.position);feedback.show(player.waitPractice.feedback,player.waitPractice.heldNotes,player.position);
   }else{lastTransport=performance.now();updateTransport();}
 });
@@ -311,8 +320,8 @@ const prepareShell=(async()=>{
     if (!existing?.active || existing.active.scriptURL!==new URL('./sw.js',import.meta.url).href) await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
     else existing.update().catch(()=>{});
     await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),25000))]);
-    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v20');
-    for(const file of ['index.html','app.js','library.js','player.js','mic-wait.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','annotations.js','horizontal.js','note-feedback.js','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリとピアノ音源の保存データが不足しています。オンラインで開き直してください。');
+    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v21');
+    for(const file of ['index.html','app.js','library.js','player.js','mic-wait.js','mic-staff.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','annotations.js','horizontal.js','note-feedback.js','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリとピアノ音源の保存データが不足しています。オンラインで開き直してください。');
     offlineShellReady=true;const info=await metadata();if(info)$('storageState').textContent=`${info.songs.length}曲 保存済み · PCなしで使えます`;
     $('offlineHint').textContent='アプリ本体の保存は完了しています。保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';
   }catch(e){$('offlineHint').textContent=e.message;$('storageState').textContent='オフライン準備が未完了です';}

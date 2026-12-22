@@ -130,6 +130,12 @@ export class PianoInput {
       if(p<45&&fundamental<loud-14&&!support)continue;
       // A harmonic of a held lower key isn't a second keystroke. Where
       // spectra overlap, look for an independent, dominant upper voice.
+      // On some pianos the octave is the loudest partial, even on a
+      // single key. A strong peak by itself can't override a lower note
+      // with its own harmonic series and no distinct upper partial.
+      // Don't veto the upper key because of a previous, still ringing note.
+      if(!this.sounding.has(p-12)&&!sources.has(p)&&sources.has(p-12)&&peaks.get(p-12)>=fundamental-9&&
+         (peaks.has(p+7)||peaks.has(p+16))&&(peaks.get(p+12)??-Infinity)<fundamental-17)continue;
       if(!sources.has(p)&&fundamental<loud-6){
         if(!weakBass)continue;
         // An octave's partials also belong to the lower note. Even a

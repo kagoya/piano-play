@@ -124,7 +124,7 @@ body.score-only .toast{z-index:55}
   .horizontal .score-only-controls button{min-height:38px;padding:6px 9px;border-radius:7px}
   .horizontal .score-only-controls small{display:none}
   .horizontal .score-only-controls .resume-actions,.horizontal #scoreOnlyMic{position:fixed;top:max(3px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);width:max-content;max-width:85vw;background:#243e37ed;border-radius:10px;padding:4px 6px}
-  .horizontal #scoreOnlyMic{font-size:13px;padding:7px 12px;line-height:1.3;max-width:calc(100vw - 2 * max(175px,164px + env(safe-area-inset-left)))}
+  .horizontal #scoreOnlyMic{font-size:13px;padding:7px 12px;line-height:1.3;max-width:calc(100vw - 2 * max(175px,164px + max(env(safe-area-inset-left),env(safe-area-inset-right))))}
   .horizontal .score-only-controls:has(.resume-actions:not([hidden])) #scoreOnlyMic,.horizontal:has(#scoreOnlyCount:not([hidden])) #scoreOnlyMic{display:none}
   .horizontal .score-only-count{top:5px;min-width:44px;font-size:25px}
   .horizontal .toast{left:auto;right:max(5px,env(safe-area-inset-right));transform:none;font-size:11px;max-width:30%;padding:6px}
@@ -132,4 +132,29 @@ body.score-only .toast{z-index:55}
 @media(orientation:landscape) and (max-height:550px) and (max-width:740px){
   .horizontal .score-only-controls{font-size:12px;gap:3px;padding:4px}
   .horizontal .score-only-controls button{padding:6px 5px}
+}
+
+/* The miniature shows what the mic hears, independently of the green score. */
+#liveStaff{display:flex;flex-direction:row-reverse;align-items:center;gap:5px;width:max-content;pointer-events:none;border-radius:12px;padding:2px 5px;color:#74e5ff;background:#203c39}
+#liveStaff svg{display:block;width:70px;height:38px}
+#liveNames{display:none}
+#micBadge #liveStaff{position:fixed;top:max(4px,env(safe-area-inset-top));right:max(8px,env(safe-area-inset-right))}
+#followInput:has(#liveStaff){display:grid;grid-template-columns:auto 1fr;gap:2px 6px}
+#followInput #liveStaff{grid-column:1/-1;padding:0;background:transparent}
+.mic-tools #liveStaff{order:1}
+.mic-tools #liveStaff svg{width:96px;height:53px}
+@media(max-width:374px){
+  #micBadge #liveStaff svg,#followInput #liveStaff svg{width:57px;height:32px}
+  body.score-only #micBadge:not(.problem) #badgeState{display:none}
+}
+@media(min-width:680px) and (min-height:625px){
+  body.horizontal #micBadge:has(#liveStaff){display:grid;grid-template-columns:32px 74px 94px;grid-template-rows:32px 17px 36px;gap:5px 7px;padding:6px 10px;border-radius:16px}
+  .horizontal #badgeLevels{grid-column:1/3;grid-row:2;width:100%;height:16px}
+  .horizontal #micBadge.problem #badgeRetry{grid-column:1/3;grid-row:2/4}
+  .horizontal #micBadge.problem #liveNames{display:none}
+  .horizontal #liveNames{display:block;grid-column:1/3;grid-row:3;font-size:13px;line-height:17px;color:var(--signal);white-space:pre;overflow:hidden;text-overflow:ellipsis;text-align:center}
+  .horizontal #micBadge #liveStaff{position:static;grid-column:3;grid-row:1/4;flex-direction:column;gap:0;padding:0}
+  .horizontal #micBadge #liveStaff svg{width:94px;height:50px}
+  .horizontal #micBadge #liveStaff .mic-bass{margin-top:-6px}
+  #horizontalScore:has(~ #micBadge:not([hidden])) .line-window{--mic-margin:max(122px,114px + env(safe-area-inset-top),env(safe-area-inset-bottom))}
 }

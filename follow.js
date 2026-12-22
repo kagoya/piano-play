@@ -127,8 +127,10 @@ export class ScoreFollower {
       const toolbar=document.querySelector('.score-toolbar')?.getBoundingClientRect();
       if(toolbar&&toolbar.height&&toolbar.top<=visibleTop&&toolbar.bottom>visibleTop)visibleTop=toolbar.bottom+16;
       if(this.continuous){
-        const mic=document.getElementById('micBadge')?.getBoundingClientRect();
-        if(mic?.height)visibleTop=Math.max(visibleTop,mic.bottom+4);
+        for(const id of ['micBadge','liveStaff']){
+          const mic=document.getElementById(id)?.getBoundingClientRect();
+          if(mic?.height)visibleTop=Math.max(visibleTop,mic.bottom+4);
+        }
       }
       for(const id of ['followingPlayer','scoreOnlyControls']){
         const rect=document.getElementById(id)?.getBoundingClientRect();

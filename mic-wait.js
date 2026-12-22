@@ -94,8 +94,62 @@ export class WaitClock{
   accept(now){const g=this.target;if(!g)return false;this.base=g.t;this.anchor=now;this.index++;return true;}
 }
 
+// Independent of score progress. A wrong key is still useful information
+// for the player. Brief noise at the attack should not light a whole scale.
+export class LivePitchTracker{
+  constructor(){this.tones=new Map();this.pitches=[];}
+  clear(){this.tones.clear();if(this.pitches.length)this.pitches=[];}
+  update(sources,peaks,now,floor){
+    const strongest=Math.max(floor,...peaks.values());
+    const at=p=>peaks.get(p)??-Infinity;
+    const roots=[];
+    const keys=new Set(peaks.keys());
+    // The lowest strings may have no distinct FFT peak at the fundamental.
+    // Only infer it from a series including both odd and even partials.
+    for(const p of peaks.keys())if(p>=33&&p<57)keys.add(p-12);
+    for(const [p,tone] of this.tones)if(tone.on&&p<60)keys.add(p);
+    for(const p of [...keys].sort((a,b)=>a-b)){
+      const tone=this.tones.get(p);
+      const db=at(p),second=at(p+12),third=at(p+19);
+      const deep=p<45&&second>=strongest-7&&third>=strongest-18&&
+        at(p+24)>=strongest-18&&at(p+28)>=strongest-20&&at(p+31)>=strongest-23;
+      // Let a recognized bass continue while its partials ring.
+      const bass=p<60&&second>=strongest-12&&(third>=strongest-23||tone?.on&&at(p+24)>=strongest-18)&&
+        Math.max(at(p+28),at(p+34))>=strongest-26&&
+        (db>=strongest-28||tone?.on&&now-tone.fundamental<.45);
+      const ordinary=sources.has(p)&&db>=Math.max(floor+2,strongest-16);
+      const octave=roots.includes(p-12)&&p>=72&&db>at(p-12)+2&&second>=db-17;
+      if(!deep&&!bass&&!ordinary&&!octave&&!(db>=strongest-12&&second>=db-6))continue;
+      // A peak on a harmonic can still be a separate upper key. Look for
+      // its own prominent second partial, or two clean pure tones.
+      if(roots.some(low=>{
+        const ratio=2**((p-low)/12),h=Math.round(ratio);
+        if(h<2||h>12||Math.abs(12*Math.log2(ratio/h))>.45)return false;
+        if(h===2&&sources.has(p)&&!peaks.has(low+19)&&!peaks.has(low+24))return false;
+        const extra=h<=3&&db>=at(low)-4&&db<=at(low)+9&&
+          (h===2&&octave||second>=db-(h===2?4:6));
+        return !extra;
+      }))continue;
+      roots.push(p);
+      if(tone&&now-tone.last<(tone.on ? .11 : .055)){
+        tone.last=now;tone.db=db;
+        if(peaks.has(p))tone.fundamental=now;
+        if(now-tone.first>=.075)tone.on=true;
+      }else if(peaks.has(p)||deep)this.tones.set(p,{first:now,last:now,fundamental:now,db,on:false});
+    }
+    const audible=[];
+    for(const [p,tone] of this.tones){
+      if(now-tone.last>(tone.on ? .10 : .05))this.tones.delete(p);
+      else if(tone.on)audible.push(p);
+    }
+    audible.sort((a,b)=>this.tones.get(b).db-this.tones.get(a).db);
+    const next=audible.slice(0,8).sort((a,b)=>a-b);
+    if(next.length!==this.pitches.length||next.some((p,i)=>p!==this.pitches[i]))this.pitches=next;
+  }
+}
+
 export class MicrophonePractice{
-  constructor(player){this.player=player;this.hand='both';this.floor=-72;this.status='停止中';this.level=0;this.db=-Infinity;this.detected=[];this.heldNotes=[];this.pending=false;}
+  constructor(player){this.player=player;this.hand='both';this.floor=-72;this.status='停止中';this.level=0;this.db=-Infinity;this.detected=[];this.heldNotes=[];this.pending=false;this.monitor=new LivePitchTracker();}
   async open(generation,standard=false){
     const p=this.player;
     if(!navigator.mediaDevices?.getUserMedia)throw Error('マイク入力に対応したSafariで、HTTPSのアプリを開いてください。');
@@ -146,7 +200,7 @@ export class MicrophonePractice{
     const muted=this.track?.muted||this.track?.enabled===false;
     const stalled=now-this.clockAt>1200;
     if(muted||stalled){
-      this.level=0;this.db=-Infinity;
+      this.level=0;this.db=-Infinity;this.monitor.clear();
       this.inputState=muted?'マイク一時停止':'音声停止';
       this.spectrum.fill(-Infinity);
       return false;
@@ -172,12 +226,16 @@ export class MicrophonePractice{
     else if(fall>0)this.peakAt=now-100;
     this.level=Math.max(0,Math.min(1,(this.db+90)/80));
     this.inputState=now-this.signalAt>2500?'入力なし':this.level>0?'入力あり':'入力待ち';
+    if(this.player.testing){
+      const peaks=new Map(),sources=spectralPitches(this.spectrum,ctx.sampleRate,this.analyser.fftSize,this.floor,peaks);
+      this.monitor.update(sources,peaks,ctx.currentTime,this.floor);
+    }
     return true;
   }
   get needsReconnect(){return !!this.stream&&['入力なし','マイク一時停止','音声停止'].includes(this.inputState);}
   begin(withCountIn=true){
     const p=this.player,now=p.ctx.currentTime;
-    this.feedback=null;this.heldNotes=[];this.detected=[];
+    this.feedback=null;this.heldNotes=[];this.detected=[];this.monitor.clear();
     this.clock=new WaitClock(practiceTargets(p.practiceNotes,this.hand).filter(g=>g.t>=(p.loopStart??0)-.002),p.end,p.loopStart);
     const plan=withCountIn?countInPlan(p.countInBars,p.rate,p.timingAt(p.base)):null;
     this.plan=plan?{...plan,start:now+.06}:null;this.start=now+.06+(plan?.duration||0);
@@ -235,6 +293,7 @@ export class MicrophonePractice{
     // eligible immediately, including after a whole note played briefly.
     if(target!==this.armedTarget){this.matcher.arm(target,now);this.armedTarget=target;}
     const matched=this.matcher.feed(levels,now,frame);
+    this.monitor.update(sources,peaks,now,this.floor);
     if(this.feedback?.complete&&now>this.feedback.until)this.feedback=null;
     if(target){
       this.status=now<this.readyAt?'マイクを準備中':this.position()<target.t-.002?'次の音を弾いてください':'この音を弾くまで待っています';
@@ -262,7 +321,7 @@ export class MicrophonePractice{
   }
   skip(){if(this.player.playing&&this.clock?.target){const now=this.player.ctx.currentTime;this.feedback=null;this.input.nextAttack(now);this.clock.accept(now);this.matcher.attacks.clear();this.player.signal('tick');}}
   close(){
-    this.heldNotes=[];
+    this.heldNotes=[];this.monitor.clear();
     this.sink?.disconnect();this.sink=null;this.track=null;this.pending=false;
     this.db=-Infinity;this.inputState='';this.problem='';this.wave=null;this.spectrum=null;
     const stream=this.stream;this.stream=null;stream?.getTracks().forEach(t=>t.stop());this.source?.disconnect();this.analyser?.disconnect();this.source=null;this.analyser=null;this.input=null;this.level=0;this.detected=[];this.feedback=null;this.status='停止中';this.plan=null;this.clock=null;this.matcher=null;
