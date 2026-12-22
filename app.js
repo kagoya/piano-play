@@ -14,6 +14,28 @@ const store = { get(k, fallback) { try { return JSON.parse(localStorage.getItem(
 const follower = new ScoreFollower($('score'), $('measurePosition'), $('trackingNotice'), $('followScore'));
 let followScore = store.get('followScore', true);
 const horizontal=new HorizontalScore($('horizontalScore'));
+const lineSize=$('horizontalSize'),lineSizes=$('horizontalSizes');
+function setLineSize(value){
+  lineSize.value=String(value);
+  if(lineSize.selectedIndex<0)lineSize.value='100';
+  for(const button of lineSizes.querySelectorAll('button')){
+    button.setAttribute('aria-pressed',String(button.value===lineSize.value));
+  }
+  horizontal.zoom=Number(lineSize.value)/100;
+  horizontal.resize();
+}
+function chooseLineSize(value){
+  setLineSize(value);
+  store.set('horizontalSize',Number(lineSize.value));
+}
+lineSize.addEventListener('change',()=>chooseLineSize(lineSize.value));
+for(const option of lineSize.options){
+  const button=document.createElement('button');
+  button.value=option.value;button.textContent=option.textContent;
+  button.addEventListener('click',()=>chooseLineSize(button.value));
+  lineSizes.append(button);
+}
+setLineSize(store.get('horizontalSize',100));
 const feedback=new NoteFeedback(horizontal);
 const scoreMode=new ScoreOnlyMode({root:$('score'),player,follower,horizontal,onError:e=>toast(e.message),onEnter:()=>showLibrary(false),onLayoutChange:()=>{
   if(!horizontal.active)follower.update(player.position,player.playing&&!player.countInState,followScore,followScore);
@@ -291,7 +313,7 @@ function setMarker(which) {
 $('setA').addEventListener('click', () => setMarker('a')); $('setB').addEventListener('click', () => setMarker('b')); $('resetAB').addEventListener('click', () => { if (ready) { player.setLoop(player.mode, 0, player.duration); toast('区間を曲全体に戻しました'); } });
 $('volume').value = String(store.get('volume', 70)); player.setVolume(Number($('volume').value) / 100); $('volume').addEventListener('input', () => { player.setVolume(Number($('volume').value) / 100); store.set('volume', Number($('volume').value)); });
 for (const [id, hand] of [['muteLeft', 'left'], ['muteRight', 'right']]) $(id).addEventListener('click', () => { const muted = $(id).getAttribute('aria-pressed') !== 'true'; $(id).setAttribute('aria-pressed', String(muted)); $(id).textContent = `${hand === 'left' ? '左手' : '右手'} ${muted ? 'OFF' : 'ON'}`; player.mute(hand, muted); });
-function setZoom(value) { zoom = clamp(value, .75, 2); horizontal.zoom=zoom; $('score').style.setProperty('--zoom', zoom); $('zoomLabel').textContent = Math.round(zoom * 100) + '%'; if(ready)follower.update(player.position,player.playing&&!player.countInState,followScore,followScore); }
+function setZoom(value) { zoom = clamp(value, .75, 2); $('score').style.setProperty('--zoom', zoom); $('zoomLabel').textContent = Math.round(zoom * 100) + '%'; if(ready)follower.update(player.position,player.playing&&!player.countInState,followScore,followScore); }
 window.addEventListener('resize',()=>{if(ready)requestAnimationFrame(()=>{if(!horizontal.active)follower.update(player.position,player.playing&&!player.countInState,followScore,followScore);});});
 $('zoomOut').addEventListener('click', () => setZoom(zoom - .25)); $('zoomIn').addEventListener('click', () => setZoom(zoom + .25));
 $('pageSelect').addEventListener('change', () => { const element = $('page-' + $('pageSelect').value), y = element.getBoundingClientRect().top + window.scrollY - 80; window.scrollTo({ top: y, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); });
@@ -337,7 +359,7 @@ const prepareShell=(async()=>{
     if (!existing?.active || existing.active.scriptURL!==new URL('./sw.js',import.meta.url).href) await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
     else existing.update().catch(()=>{});
     await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),25000))]);
-    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v24');
+    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v25');
     for(const file of ['index.html','app.js','library.js','player.js','mic-wait.js','mic-staff.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','annotations.js','horizontal.js','note-feedback.js','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリとピアノ音源の保存データが不足しています。オンラインで開き直してください。');
     offlineShellReady=true;const info=await metadata();if(info)$('storageState').textContent=`${info.songs.length}曲 保存済み · PCなしで使えます`;
     $('offlineHint').textContent='アプリ本体の保存は完了しています。保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';

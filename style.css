@@ -73,6 +73,38 @@ body.score-only .score-paper .note-overlay{top:var(--crop-shift)}
 .mic-note-hit{fill:#00884d;stroke:#00884d;stroke-width:12;stroke-linejoin:round}
 .mic-note-held{fill:#00884d;stroke:#00884d;stroke-width:6;stroke-linejoin:round}
 #horizontalStart{background:#eef5f0;border-color:#b2c9bb;font-weight:600}
+.horizontal-start,.horizontal-start label{display:inline-flex;align-items:center;white-space:nowrap}
+.horizontal-start{border:1px solid #b2c9bb;border-radius:8px;background:#fff}
+.horizontal-start #horizontalStart{border:0;border-right:1px solid #b2c9bb;border-radius:7px 0 0 7px}
+.horizontal-start label{padding-left:10px;font-size:12px;color:#53665c}
+#horizontalSize{border:0;background:transparent;padding:4px 6px;min-height:44px;font-size:16px;font-weight:600}
+#horizontalSizes{display:none}
+.horizontal #horizontalSizes{display:inline-flex;align-items:center;gap:2px;background:#162f29;border-radius:9px;white-space:nowrap}
+#horizontalSizes span{font-size:12px;padding:0 5px 0 10px}
+#horizontalSizes button{min-width:50px;padding:6px 9px;background:transparent;color:#fff;font-size:14px;font-variant-numeric:tabular-nums}
+#horizontalSizes button[aria-pressed=true]{background:#fff;color:var(--ink);font-weight:700}
+.horizontal #scoreOnlyMic{order:1}
+.horizontal .score-only-controls small{display:none}
+@media(min-height:551px){
+  .horizontal .score-only-controls{gap:6px;padding:8px;font-size:14px;bottom:max(8px,env(safe-area-inset-bottom))}
+  .horizontal .score-only-controls button{padding:6px 10px}
+}
+@media(max-width:560px) and (orientation:portrait){
+  .horizontal .score-only-controls{font-size:13px;gap:5px;padding:6px}
+  .horizontal .score-only-controls button{min-height:40px;min-width:44px;padding:6px 8px}
+  .horizontal .score-only-controls .resume-actions{order:1;width:100%}
+  #horizontalSizes span,.horizontal #scoreOnlySkip span,.horizontal #scoreOnlyExit span{display:none}
+  #horizontalSizes button{min-width:44px;padding:5px;font-size:13px}
+}
+@media(orientation:portrait) and (max-width:560px) and (max-height:720px){
+  .horizontal .score-only-controls{left:0;right:0;margin:auto;transform:none;overflow:visible;gap:3px;padding:4px;bottom:max(4px,env(safe-area-inset-bottom))}
+  .horizontal .score-only-controls button{padding:5px;min-height:38px;font-size:12px}
+  .horizontal .score-only-controls .resume-actions,.horizontal #scoreOnlyMic{position:fixed;top:max(6px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);width:max-content;max-width:94vw;background:#243e37ed;border-radius:10px;padding:4px 6px}
+  .horizontal #scoreOnlyMic{top:calc(50px + env(safe-area-inset-top))}
+}
+@media(orientation:landscape) and (min-height:551px) and (max-height:625px){
+  .horizontal .score-only-controls{padding:5px;bottom:max(5px,env(safe-area-inset-bottom))}
+}
 .mic-tools{margin-bottom:10px}
 .mic-tools small{font-size:10px;color:var(--muted);margin-left:auto}
 .mic-monitor{display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:10px;background:#f2f6ef;min-height:44px;font-size:12px;font-weight:600;max-width:100%}
@@ -120,6 +152,8 @@ body.score-only .toast{z-index:55}
   body.score-only:has(#scoreOnlyCount:not([hidden])) #badgeState{display:none}
 }
 @media(orientation:landscape) and (max-height:550px){
+  #horizontalSizes span{display:none}
+  #horizontalSizes button{font-size:13px;min-width:44px;padding:5px}
   .horizontal .line-window{top:calc(49px + env(safe-area-inset-bottom));bottom:calc(49px + env(safe-area-inset-bottom))}
   #horizontalScore:has(~ #micBadge:not([hidden])) .line-window{--mic-margin:calc(49px + max(env(safe-area-inset-top),env(safe-area-inset-bottom)))}
   .horizontal .score-only-controls{bottom:max(3px,env(safe-area-inset-bottom));left:max(5px,env(safe-area-inset-left));right:max(5px,env(safe-area-inset-right));margin:auto;transform:none;max-width:none;width:fit-content;max-height:none;overflow:visible;gap:5px;padding:4px 6px;border-radius:11px;font-size:13px;flex-wrap:nowrap}
@@ -132,6 +166,7 @@ body.score-only .toast{z-index:55}
   .horizontal .toast{left:auto;right:max(5px,env(safe-area-inset-right));transform:none;font-size:11px;max-width:30%;padding:6px}
 }
 @media(orientation:landscape) and (max-height:550px) and (max-width:740px){
+  .horizontal #scoreOnlySkip span,.horizontal #scoreOnlyExit span{display:none}
   .horizontal .score-only-controls{font-size:12px;gap:3px;padding:4px}
   .horizontal .score-only-controls button{padding:6px 5px}
 }

@@ -219,7 +219,9 @@ export class HorizontalScore {
     const w=this.stage.clientWidth,h=this.stage.clientHeight;
     if (!w||!h) return;
     const {height,pad}=this.layout, span=height+2*pad;
-    const unit=Math.min(h/span,Math.max(11,Math.min(22,w/75))*this.zoom);
+    // Percentages are relative to the fitted staff, even on short screens.
+    const fitted=Math.min(h/span,Math.max(11,Math.min(22,w/75)));
+    const unit=fitted*this.zoom;
     this.unit=unit;
     this.stage.style.setProperty('--head-width',5*unit+'px');
     this.playhead=Math.max(unit*7, w*.32);
