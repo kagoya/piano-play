@@ -51,7 +51,7 @@ export class AnnotationView {
       document.body.append(svg);
       try{
         const view=svg.viewBox.baseVal,base=svg.getCTM()?.inverse();
-        if(view.height>0&&base)for(const el of svg.querySelectorAll('.Fingering,.Solfege')){
+        if(view.height>0&&base)for(const el of svg.querySelectorAll('.Fingering,.Solfege,.VoltaSegment,.Tempo,.StaffText,.Jump,.Marker,.MeasureNumber,.Fermata,.Harmony')){
           const b=el.getBBox(),matrix=el.getCTM();if(!matrix||!b.height)continue;
           const transform=base.multiply(matrix),ys=[];
           for(const x of [b.x,b.x+b.width])for(const y of [b.y,b.y+b.height]){

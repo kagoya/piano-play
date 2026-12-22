@@ -246,7 +246,7 @@ function updateTransport() {
   $('aTime').textContent = time(player.a); $('bTime').textContent = time(player.b);
   const range = $('loopRange'); range.hidden = player.mode !== 'ab'; range.style.left = `${player.duration ? player.a / player.duration * 100 : 0}%`; range.style.width = `${player.duration ? (player.b - player.a) / player.duration * 100 : 0}%`;
   // Measure the viewport after the count-in, toolbar and mic controls settle.
-  if (ready&&!horizontal.active) follower.update(pos, player.playing&&!counting, followScore);
+  if (ready&&!horizontal.active) follower.update(pos, player.playing, followScore);
   $('followNow').textContent = counting?`カウント ${counting.bar}/${counting.bars}小節 · ${counting.beat}/${counting.beats}拍`:`${$('measurePosition').textContent} · ${time(pos)}`;
 }
 $('search').addEventListener('input', renderList);
@@ -261,7 +261,11 @@ async function beginPlayback(scoreOnly=true,line=horizontal.active){
   if(scoreOnly){if(!scoreMode.enter(line))return;}else scoreMode.exit();
   $('play').disabled=true;
   try{await player.play();}catch(e){if(player.waitMode)scoreMode.exit();$('status').textContent='再生を開始できません';toast(e.message);}
-  finally{$('play').disabled=!ready;updateTransport();if(scoreMode.active)scoreMode.showControls();}
+  finally{
+    $('play').disabled=!ready;updateTransport();
+    if(player.playing&&follower.threeRows&&followScore)scoreMode.hideControls();
+    else if(scoreMode.active)scoreMode.showControls();
+  }
 }
 $('play').addEventListener('click',()=>{if(player.playing)player.pause();else beginPlayback(true);});
 $('horizontalStart').addEventListener('click',()=>{if(player.playing)scoreMode.enter(true);else beginPlayback(true,true);});
@@ -314,7 +318,11 @@ $('setA').addEventListener('click', () => setMarker('a')); $('setB').addEventLis
 $('volume').value = String(store.get('volume', 70)); player.setVolume(Number($('volume').value) / 100); $('volume').addEventListener('input', () => { player.setVolume(Number($('volume').value) / 100); store.set('volume', Number($('volume').value)); });
 for (const [id, hand] of [['muteLeft', 'left'], ['muteRight', 'right']]) $(id).addEventListener('click', () => { const muted = $(id).getAttribute('aria-pressed') !== 'true'; $(id).setAttribute('aria-pressed', String(muted)); $(id).textContent = `${hand === 'left' ? '左手' : '右手'} ${muted ? 'OFF' : 'ON'}`; player.mute(hand, muted); });
 function setZoom(value) { zoom = clamp(value, .75, 2); $('score').style.setProperty('--zoom', zoom); $('zoomLabel').textContent = Math.round(zoom * 100) + '%'; if(ready)follower.update(player.position,player.playing&&!player.countInState,followScore,followScore); }
-window.addEventListener('resize',()=>{if(ready)requestAnimationFrame(()=>{if(!horizontal.active)follower.update(player.position,player.playing&&!player.countInState,followScore,followScore);});});
+window.addEventListener('resize',()=>{if(ready)requestAnimationFrame(()=>{
+  if(horizontal.active||!ready)return;
+  if(follower.continuous)follower.layoutPages();
+  follower.update(player.position,player.playing&&!player.countInState,followScore,followScore);
+});});
 $('zoomOut').addEventListener('click', () => setZoom(zoom - .25)); $('zoomIn').addEventListener('click', () => setZoom(zoom + .25));
 $('pageSelect').addEventListener('change', () => { const element = $('page-' + $('pageSelect').value), y = element.getBoundingClientRect().top + window.scrollY - 80; window.scrollTo({ top: y, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); });
 $('helpButton').addEventListener('click', () => $('help').showModal()); $('closeHelp').addEventListener('click', () => $('help').close());
@@ -359,7 +367,7 @@ const prepareShell=(async()=>{
     if (!existing?.active || existing.active.scriptURL!==new URL('./sw.js',import.meta.url).href) await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
     else existing.update().catch(()=>{});
     await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),25000))]);
-    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v25');
+    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v26');
     for(const file of ['index.html','app.js','library.js','player.js','mic-wait.js','mic-staff.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','annotations.js','horizontal.js','note-feedback.js','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリとピアノ音源の保存データが不足しています。オンラインで開き直してください。');
     offlineShellReady=true;const info=await metadata();if(info)$('storageState').textContent=`${info.songs.length}曲 保存済み · PCなしで使えます`;
     $('offlineHint').textContent='アプリ本体の保存は完了しています。保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';
