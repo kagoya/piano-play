@@ -100,6 +100,16 @@ export function indexNotes(layout,measures,notes,written) {
       const [{glyph}]=available.splice(best,1);
       byNote.set(note,{page:m.page,block,glyph,head:block.ink.indexOf(glyph)});
     }
+    // A tie has one sounding event but more than one written head.
+    // Link each continuation to the event spanning this playback visit.
+    for(const {tied,glyph,pitch,hand} of available){
+      if(!tied)continue;
+      const distance=point=>Math.abs(glyph.cx-(point[1]*s.width+.65));
+      const [at]=m.points.reduce((a,b)=>distance(a)<distance(b)?a:b);
+      const owner=notes.find(n=>n[2]===pitch&&n[4]===hand&&n[0]<at-.002&&at<n[0]+n[1]);
+      const item=byNote.get(owner);
+      if(item)(item.ties??=[]).push({at,page:m.page,block,glyph,head:block.ink.indexOf(glyph)});
+    }
   }
   return byNote;
 }
@@ -119,26 +129,33 @@ export class NoteFeedback {
   clear() {
     for(const el of this.painted) {
       if(el.classList.contains('note-overlay')) el.remove();
-      else el.classList.remove('mic-note-hit');
+      else el.classList.remove('mic-note-hit','mic-note-held');
     }
     this.painted=[];
-    this.last=null;
+    this.last=null;this.lastHeld=null;
   }
-  show(feedback) {
+  show(feedback,held,position=0) {
     const line=this.line;
-    if(this.last===feedback && this.horizontal===line.active) return;
+    if(this.last===feedback && this.lastHeld===held && this.horizontal===line.active && position<this.nextTie) return;
     this.clear();
+    this.nextTie=Infinity;
     this.horizontal=line.active;
-    this.last=feedback;
-    if(!feedback||!this.index) return;
+    this.last=feedback;this.lastHeld=held;
+    if((!feedback&&!held?.length)||!this.index) return;
     const overlays=new Map();
-    for(const note of feedback.notes) {
-      const item=this.index.get(note);
+    const recent=feedback?.notes||[];
+    for(const note of new Set([...recent,...(held||[])])) {
+      const state=recent.includes(note)?'mic-note-hit':'mic-note-held';
+      let item=this.index.get(note);
       if(!item) continue;
+      for(const tied of item.ties||[]){
+        if(tied.at>position)this.nextTie=Math.min(this.nextTie,tied.at);
+        else if(!item.at||tied.at>item.at)item=tied;
+      }
       const {page,glyph,block,head}=item;
       if(line.active) {
         const el=line.visible.get(block)?.querySelector(`[data-head="${head}"]`);
-        if(el){el.classList.add('mic-note-hit');this.painted.push(el);}
+        if(el){el.classList.add(state);this.painted.push(el);}
       } else {
         let overlay=overlays.get(page);
         if(!overlay) {
@@ -152,7 +169,7 @@ export class NoteFeedback {
           this.painted.push(overlay);
         }
         const el=glyph.el.cloneNode(true);
-        el.classList.add('mic-note-hit');
+        el.classList.add(state);
         overlay.append(el);
       }
     }

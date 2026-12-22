@@ -16,7 +16,7 @@ const horizontal=new HorizontalScore($('horizontalScore'));
 const feedback=new NoteFeedback(horizontal);
 const scoreMode=new ScoreOnlyMode({root:$('score'),player,follower,horizontal,onError:e=>toast(e.message),onEnter:()=>showLibrary(false),onLayoutChange:()=>{
   if(!horizontal.active)follower.update(player.position,player.playing&&!player.countInState,followScore,followScore);
-  feedback.show(player.waitPractice.feedback);
+  feedback.show(player.waitPractice.feedback,player.waitPractice.heldNotes,player.position);
 }});
 $('followScore').setAttribute('aria-pressed', String(followScore));
 $('followScore').textContent = `自動追従 ${followScore ? 'ON' : 'OFF'}`;
@@ -115,7 +115,7 @@ function updateTransport() {
   const counting=player.countInState,timing=player.timingAt(pos);
   if (ready&&!horizontal.active) follower.update(pos, player.playing&&!counting, followScore);
   if(horizontal.active) horizontal.update(pos);
-  feedback.show(player.waitPractice.feedback);
+  feedback.show(player.waitPractice.feedback,player.waitPractice.heldNotes,player.position);
   scoreMode.sync();$('scoreOnlyStart').disabled=!ready;$('scoreOnly').disabled=!ready;
   $('horizontalStart').disabled=!ready||!horizontal.available;
   setText('horizontalStart',player.playing?'横スクロールに切替':player.waitMode?'横スクロールで練習':'横スクロールで再生');
@@ -139,12 +139,18 @@ function updateTransport() {
   $('muteLeft').hidden=player.waitMode;$('muteRight').hidden=player.waitMode;
   const mic=player.waitPractice,target=player.playing?mic.clock?.target:null;
   const matched=mic.matched,remaining=target?.pitches.filter(p=>!matched.includes(p));
-  const targetText=target?(matched.length?`${matched.length} / ${target.pitches.length} 音一致　あと ${remaining.map(noteName).join('・')}`:`次の音：${target.pitches.map(noteName).join('・')}`):player.playing?'曲の終わりへ進んでいます':'開始すると次の音を表示します';
+  const repeat=mic.repeat;
+  const held=[...new Set([...mic.heldNotes.map(n=>n[2]),...repeat])];
+  const continuing=held.length&&!matched.length&&(!target||target.t-player.position>.28*player.rate&&target.pitches.every(k=>held.includes(k)));
+  const required=remaining?.map(k=>noteName(k)+(repeat.includes(k)?'（弾き直し）':'')).join('・');
+  const targetText=target?(matched.length?`${matched.length} / ${target.pitches.length} 音一致　あと ${required}`:`次の音：${required}`):player.playing?'曲の終わりへ進んでいます':'開始すると次の音を表示します';
   setText('micTarget',targetText);setText('micStatus',mic.status);$('micLevel').value=mic.level;
-  setText('micHeard',mic.detected.length?`聞き取った音：${mic.detected.map(noteName).join('・')}`:'ピアノの音を待っています');
+  const heard=mic.detected.filter(k=>!held.includes(k));
+  setText('micHeard',[heard.length?'聞き取った音：'+heard.map(noteName).join('・'):'',held.length?'継続中：'+held.map(noteName).join('・'):''].filter(Boolean).join('　')||'ピアノの音を待っています');
   $('skipMicNote').disabled=!player.waitMode||!target||!!counting;
   $('scoreOnlyMic').hidden=!player.waitMode||!player.playing||!!counting;
-  setText('scoreOnlyMic',({both:'両手',left:'左手',right:'右手'}[mic.hand])+'　'+targetText);
+  const banner=continuing?'継続中：'+held.map(noteName).join('・'):targetText;
+  setText('scoreOnlyMic',({both:'両手',left:'左手',right:'右手'}[mic.hand])+'　'+banner);
   $('scoreOnlySkip').hidden=!player.waitMode||!player.playing;$('scoreOnlySkip').disabled=$('skipMicNote').disabled;
   $('aTime').textContent = time(player.a); $('bTime').textContent = time(player.b);
   const range = $('loopRange'); range.hidden = player.mode !== 'ab'; range.style.left = `${player.duration ? player.a / player.duration * 100 : 0}%`; range.style.width = `${player.duration ? (player.b - player.a) / player.duration * 100 : 0}%`;
@@ -205,7 +211,7 @@ player.addEventListener('tick',()=>{
   // The one-line display moves on every audio frame. The hidden toolbar
   // only needs a periodic refresh while this view is open.
   if(horizontal.active&&performance.now()-lastTransport<90){
-    horizontal.update(player.position);feedback.show(player.waitPractice.feedback);
+    horizontal.update(player.position);feedback.show(player.waitPractice.feedback,player.waitPractice.heldNotes,player.position);
   }else{lastTransport=performance.now();updateTransport();}
 });
 player.addEventListener('interrupted', () => toast('再生を一時停止しました。続けるには「再生」を押してください。'));
@@ -235,7 +241,7 @@ const prepareShell=(async()=>{
     if (!existing?.active || existing.active.scriptURL!==new URL('./sw.js',import.meta.url).href) await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
     else existing.update().catch(()=>{});
     await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),25000))]);
-    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v16');
+    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v17');
     for(const file of ['index.html','app.js','library.js','player.js','mic-wait.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','annotations.js','horizontal.js','note-feedback.js','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリとピアノ音源の保存データが不足しています。オンラインで開き直してください。');
     offlineShellReady=true;const info=await metadata();if(info)$('storageState').textContent=`${info.songs.length}曲 保存済み · PCなしで使えます`;
     $('offlineHint').textContent='アプリ本体の保存は完了しています。保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';

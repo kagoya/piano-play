@@ -95,7 +95,7 @@ export class WaitClock{
 }
 
 export class MicrophonePractice{
-  constructor(player){this.player=player;this.hand='both';this.floor=-72;this.status='停止中';this.level=0;this.detected=[];}
+  constructor(player){this.player=player;this.hand='both';this.floor=-72;this.status='停止中';this.level=0;this.detected=[];this.heldNotes=[];}
   async open(generation){
     const p=this.player;
     if(!navigator.mediaDevices?.getUserMedia)throw Error('マイク入力に対応したSafariで、HTTPSのアプリを開いてください。');
@@ -117,7 +117,7 @@ export class MicrophonePractice{
   }
   begin(withCountIn=true){
     const p=this.player,now=p.ctx.currentTime;
-    this.feedback=null;
+    this.feedback=null;this.heldNotes=[];this.detected=[];
     this.clock=new WaitClock(practiceTargets(p.practiceNotes,this.hand).filter(g=>g.t>=(p.loopStart??0)-.002),p.end,p.loopStart);
     const plan=withCountIn?countInPlan(p.countInBars,p.rate,p.timingAt(p.base)):null;
     this.plan=plan?{...plan,start:now+.06}:null;this.start=now+.06+(plan?.duration||0);
@@ -127,6 +127,21 @@ export class MicrophonePractice{
   }
   position(){return this.clock?.position(this.player.ctx.currentTime)??this.player.base;}
   get matched(){return this.feedback?.target===this.clock?.target?this.feedback?.pitches||[]:[];}
+  // A sounding note retains its own notehead until its written duration
+  // ends. It is never added to the next target's set of matched pitches.
+  updateHeld(now){
+    const pos=this.clock.position(now),notes=[];
+    for(const tone of this.input.sounding.values()){
+      if(tone.start<this.start||now-tone.start<.22||pos>=tone.end)continue;
+      for(const n of tone.notes)if(pos<n[0]+n[1])notes.push(n);
+    }
+    if(notes.length!==this.heldNotes.length||notes.some((n,i)=>this.heldNotes[i]!==n))this.heldNotes=notes;
+  }
+  get repeat(){
+    const target=this.clock?.target;
+    if(!target||this.position()<target.t-.002)return [];
+    return target.pitches.filter(k=>this.input.sounding.has(k)&&!this.matched.includes(k));
+  }
   showHits(target,now,complete) {
     const pitches=target.pitches.filter(p=>this.matcher.hits.has(p));
     if(!pitches.length){
@@ -149,7 +164,7 @@ export class MicrophonePractice{
     const peaks=new Map(),sources=spectralPitches(this.spectrum,p.ctx.sampleRate,this.analyser.fftSize,this.floor,peaks);
     const next=this.clock.targets[this.clock.index+1];
     const gap=target&&next?(next.t-target.t)/p.rate:Infinity;
-    const frame=this.input.listen(this.spectrum,peaks,sources,target,now,this.floor,gap);
+    const frame=this.input.listen(this.spectrum,peaks,sources,target,now,this.floor,gap,this.hand);
     if(now<this.start)return;
     const {levels}=frame;
     this.detected=target?target.pitches.filter(pitch=>levels.has(pitch)):[];
@@ -164,12 +179,14 @@ export class MicrophonePractice{
         if(matched){
           // The verification interval is already part of the performance.
           // Don't add it to every beat, especially in a run of short notes.
-          const onset=Math.max(...target.pitches.map(k=>this.matcher.stable.get(k)));
-          this.clock.accept(Math.max(onset,now-.15));this.matcher.attacks.clear();this.status='OK';
+          const onset=Math.min(...target.pitches.map(k=>this.matcher.stable.get(k)));
+          this.input.consume(target,now);
+          this.clock.accept(Math.max(onset,now-.22));this.matcher.attacks.clear();this.status='OK';
         }
         else if(this.matched.length)this.status=`${this.matched.length} / ${target.pitches.length} 音一致`;
       }
     }else this.status='次の音へ進んでいます';
+    this.updateHeld(now);
     if(this.position()>=p.end-.002){
       if(p.loopStart!==null){p.base=p.loopStart;this.begin(false);}
       else{p.pause();p.base=p.duration;p.signal('ended');p.signal('change');}
@@ -177,6 +194,7 @@ export class MicrophonePractice{
   }
   skip(){if(this.player.playing&&this.clock?.target){this.feedback=null;this.clock.accept(this.player.ctx.currentTime);this.matcher.attacks.clear();this.player.signal('tick');}}
   close(){
+    this.heldNotes=[];
     const stream=this.stream;this.stream=null;stream?.getTracks().forEach(t=>t.stop());this.source?.disconnect();this.analyser?.disconnect();this.source=null;this.analyser=null;this.input=null;this.level=0;this.detected=[];this.feedback=null;this.status='停止中';this.plan=null;this.clock=null;this.matcher=null;
   }
 }

@@ -70,6 +70,7 @@ body.horizontal main{display:none}
 .note-overlay{display:block;width:100%;height:auto;position:absolute;top:0;left:0;pointer-events:none;z-index:3}
 body.score-only .score-paper .note-overlay{top:var(--crop-shift)}
 .mic-note-hit{fill:#00884d;stroke:#00884d;stroke-width:12;stroke-linejoin:round}
+.mic-note-held{fill:#00884d;stroke:#00884d;stroke-width:6;stroke-linejoin:round}
 #horizontalStart{background:#eef5f0;border-color:#b2c9bb;font-weight:600}
 .score-only-controls{max-height:calc(100dvh - 40px);overflow:auto}
 @media(orientation:landscape) and (max-height:550px){

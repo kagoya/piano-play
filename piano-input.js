@@ -8,19 +8,74 @@ export class PianoInput {
     this.scale=size/rate;
     this.frames=[];
     this.strikes=new Map();
+    this.sounding=new Map();
     this.soundStart=null;
   }
-  listen(db,peaks,sources,target,now,floor,gap) {
+  // A strike belongs to one score event. Track the resonance by pitch
+  // even while the next targets belong to the other hand.
+  consume(target,now){
+    for(const p of target.pitches){
+      const notes=target.notes.filter(n=>n[2]===p);
+      const end=Math.max(...notes.map(n=>n[0]+n[1]));
+      this.sounding.set(p,{last:now,start:now,notes,end,duration:end-target.t,bin:Math.round(hz(p)*this.scale)});
+      this.strikes.delete(p);
+    }
+  }
+  trackSustain(db,peaks,now,floor){
+    for(const [p,tone] of this.sounding){
+      // A few frames below the sensitivity threshold can be a beat
+      // between strings, a masked fundamental or a short input dropout.
+      if(peaks.has(p)||level(db,tone.bin)>floor-4)tone.last=now;
+      if(now-tone.last>.14)this.sounding.delete(p);
+    }
+  }
+  restruck(p,partials,now,floor){
+    const tone=this.sounding.get(p);
+    if(!tone)return true;
+    // Fast repeated notes can sound before the old strings die away.
+    // Use the short attack detector for them, but never spend a single
+    // hammer attack twice, even when the next group arrives immediately.
+    if(now-tone.start<.075)return false;
+    if(tone.duration<.85&&now-tone.start<1)return true;
+    // A trough alone is unreliable on sustained notes. Compare the new
+    // energy with the earlier envelope, excluding the current attack,
+    // and require a sharp rise in the fundamental or several partials.
+    const freq=hz(p)*this.scale;
+    const bright=[],renewed=[];
+    for(let i=0;i<partials.length;i++){
+      const bin=Math.round(freq*(i+1)),value=partials[i];
+      if(value<floor+2||bin>=this.frames[0]?.db.length)continue;
+      let high=-Infinity,low=Infinity;
+      for(const frame of this.frames){
+        const age=now-frame.t;
+        if(age>=.11)high=Math.max(high,level(frame.db,bin));
+        else if(age>=.025&&age<=.085)low=Math.min(low,level(frame.db,bin));
+      }
+      if(!Number.isFinite(high)||value-low<5)continue;
+      // Even a soft re-strike restores upper partials lost to decay.
+      if(i>0&&value-low>=8&&value-high>1.5)renewed.push(i+1);
+      if(value-high>=5){
+        if(i===0)return true;
+        bright.push(i+1);
+      }
+    }
+    // Brightening only the even partials, for instance, can be an
+    // octave played by the other hand over a still ringing bass note.
+    const independent=orders=>![2,3].some(k=>orders.every(h=>h%k===0));
+    return bright.length>=2&&independent(bright)||renewed.length>=3&&independent(renewed);
+  }
+  listen(db,peaks,sources,target,now,floor,gap,hand='both') {
     const levels=new Map(),onsets=new Set(),settle=new Map();
     const history=this.frames;
     // A slow redraw is not a release. Keep one reference frame across a
     // brief rendering stall, while still requiring a live peak on return.
     const previous=history.at(-1)?.t;
-    while(history.length&&history[0].t<now-.145){
+    while(history.length&&history[0].t<now-.4){
       if(history.length===1&&now-previous<.8)break;
       history.shift();
     }
     const loud=Math.max(floor,...peaks.values());
+    this.trackSustain(db,peaks,now,floor);
     if(loud<=floor+2)this.soundStart=null;
     else this.soundStart??=now;
     let strongest=-Infinity;
@@ -35,7 +90,7 @@ export class PianoInput {
         const bin=Math.round(freq*h);
         const value=level(db,bin);
         let low=value;
-        for(const frame of history)if(frame.t<=now-.025&&bin<frame.db.length)low=Math.min(low,level(frame.db,bin));
+        for(const frame of history)if(frame.t<=now-.025&&(frame.t>=now-.145||frame.t===previous)&&bin<frame.db.length)low=Math.min(low,level(frame.db,bin));
         partials.push(value);rise.push(value-low);
       }
       const bass=p<=59;
@@ -62,8 +117,8 @@ export class PianoInput {
       const harmonicRise=partials.slice(1).filter((a,i)=>a>Math.max(floor,loud-32)&&rise[i+1]>7).length>=2;
       const rising=rise[0]>=6 || (rise[0]>2.5&&rise[1]>=4.25) ||
         (harmonicRise&&(bass||rise[0]>1));
-      if(rising&&(!before||now-before.time>.155)){
-        const quiet=history.length>0&&history.some(f=>f.loud<=floor+2);
+      if(rising&&(!before||now-before.time>.155)&&this.restruck(p,partials,now,floor)){
+        const quiet=history.some(f=>f.t>=now-.145&&f.loud<=floor+2);
         this.strikes.set(p,{time:now,quiet,peak:fundamental,last:now});
         onsets.add(p);
       }
@@ -84,6 +139,10 @@ export class PianoInput {
       settle.set(p,transient?Infinity:delay);
       levels.set(p,10**(fundamental/20));
       strongest=Math.max(strongest,voice);
+      // A right-hand melody can be much louder than the selected bass
+      // staff. Require a recent, supported fundamental in that staff.
+      if(hand==='left'&&bass&&support>=2&&now-strike.time<.25&&fundamental>=loud-18)
+        strongest=Math.max(strongest,partials[3]);
     }
     // Two quiet tails behind an unrelated, newly struck foreground chord
     // must not complete a group, even if both pitches can still be heard.
