@@ -278,7 +278,7 @@ function updateTransport() {
   $('resumeActions').hidden=!ready||player.playing;
   for(const id of ['resumeBeginning','resumeMeasure','scoreOnlyBeginning','scoreOnlyMeasure'])$(id).disabled=!ready;
   if (ready) setText('status',counting?`カウントイン ${counting.beat} / ${counting.beats}拍`:player.waitMode?(player.playing?'マイクで練習中':'待つ練習：停止中'):player.playing?'再生中':pos>=player.duration&&player.duration?'再生終了':'再生できます');
-  $('micPanel').hidden=!player.waitMode;$('practiceHandLabel').hidden=!player.waitMode;
+  $('micPanel').hidden=$('practiceHandLabel').hidden=$('chordRuleLabel').hidden=!player.waitMode;
   $('muteLeft').hidden=player.waitMode;$('muteRight').hidden=player.waitMode;
   const mic=player.waitPractice,target=player.playing?mic.clock?.target:null;
   const matched=mic.matched,remaining=target?.pitches.filter(p=>!matched.includes(p));
@@ -286,7 +286,10 @@ function updateTransport() {
   const held=[...new Set([...mic.heldNotes.map(n=>n[2]),...repeat])];
   const continuing=held.length&&!matched.length&&(!target||target.t-player.position>.28*player.rate&&target.pitches.every(k=>held.includes(k)));
   const required=remaining?.map(k=>noteName(k)+(repeat.includes(k)?'（弾き直し）':'')).join('・');
-  const targetText=target?(matched.length?`${matched.length} / ${target.pitches.length} 音一致　あと ${required}`:`次の音：${required}`):player.playing?'曲の終わりへ進んでいます':'開始すると次の音を表示します';
+  const anyChord=mic.chordRule==='any'&&target?.pitches.length>1;
+  const targetText=anyChord?'どれか1音：'+required:
+    target?(matched.length?`${matched.length} / ${target.pitches.length} 音一致　あと ${required}`:`次の音：${required}`):
+    player.playing?'曲の終わりへ進んでいます':'開始すると次の音を表示します';
   setText('micTarget',targetText);setText('micStatus',mic.status);
   $('micTarget').hidden=!player.playing;
   $('micHeard').hidden=!player.playing&&!player.testing;
@@ -296,7 +299,7 @@ function updateTransport() {
   $('skipMicNote').disabled=!player.waitMode||!target||!!counting;
   $('scoreOnlyMic').hidden=!player.waitMode||!player.playing||!!counting;
   const banner=continuing?'継続中：'+held.map(noteName).join('・'):targetText;
-  setText('scoreOnlyMic',({both:'両手',left:'左手',right:'右手'}[mic.hand])+'　'+banner);
+  setText('scoreMicTarget',({both:'両手',left:'左手',right:'右手'}[mic.hand])+'　'+banner);
   $('scoreOnlySkip').hidden=!player.waitMode||!player.playing;$('scoreOnlySkip').disabled=$('skipMicNote').disabled;
   $('aTime').textContent = time(player.a); $('bTime').textContent = time(player.b);
   const range = $('loopRange'); range.hidden = player.mode !== 'ab'; range.style.left = `${player.duration ? player.a / player.duration * 100 : 0}%`; range.style.width = `${player.duration ? (player.b - player.a) / player.duration * 100 : 0}%`;
@@ -338,6 +341,20 @@ $('pauseFollowing').addEventListener('click', () => player.pause());
 player.waitPractice.hand=$('practiceHand').value;
 $('practiceMode').addEventListener('change',()=>player.setWaitMode($('practiceMode').value==='mic'));
 $('practiceHand').addEventListener('change',()=>player.setPracticeHand($('practiceHand').value));
+function setChordRule(value,save=true){
+  const any=value==='any',rule=any?'any':'all';
+  player.waitPractice.chordRule=rule;
+  $('chordRule').value=rule;
+  $('scoreChord').setAttribute('aria-pressed',String(any));
+  setText('scoreChord',any?'和音 ゆるめ':'和音 標準');
+  if(save){
+    store.set('chordRule',rule);
+    updateTransport();
+  }
+}
+setChordRule(store.get('chordRule','all'),false);
+$('chordRule').addEventListener('change',e=>setChordRule(e.target.value));
+$('scoreChord').addEventListener('click',()=>setChordRule(player.waitPractice.chordRule==='any'?'all':'any'));
 const sensitivity=$('micSensitivity');
 sensitivity.value=store.get('micSensitivity','auto');
 if(!sensitivity.value)sensitivity.value='auto';
@@ -432,7 +449,7 @@ const prepareShell=(async()=>{
     if (!existing?.active || existing.active.scriptURL!==new URL('./sw.js',import.meta.url).href) await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
     else existing.update().catch(()=>{});
     await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),120000))]);
-    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v32');
+    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v33');
     for(const file of ['index.html','app.js','library.js','player.js','mic-wait.js','mic-staff.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','annotations.js','horizontal.js','split-score.js','note-feedback.js','face-signal.js','face-camera.js','face-reader.js','face-worker.js','mp-vision.js','mp-wasm.js','mp-vision.wasm','face_landmarker.task','MEDIAPIPE_LICENSE.txt','MEDIAPIPE_NOTICE.txt','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリ・音源・顔認識用のファイルが不足しています。オンラインで開き直してください。');
     offlineShellReady=true;const info=await metadata();if(info)$('storageState').textContent=`${info.songs.length}曲 保存済み · PCなしで使えます`;
     $('offlineHint').textContent='アプリ本体の保存は完了しています。保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';

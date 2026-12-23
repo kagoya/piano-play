@@ -57,7 +57,7 @@ export function spectralPitches(db,sampleRate,fftSize,floor=-72,peaks=null,filte
 export class AttackMatcher{
   constructor(){this.previous=new Map();this.attacks=new Map();this.target=null;}
   arm(target,now){this.target=target;this.armed=now;this.hits=new Set();this.stable=new Map();this.lastSeen=new Map();}
-  feed(levels,now,frame){
+  feed(levels,now,frame,chordRule='all'){
     for(const [p,value]of levels){
       const fresh=frame?frame.onsets.has(p):value>(this.previous.get(p)||0)*1.8;
       if(fresh){
@@ -86,8 +86,18 @@ export class AttackMatcher{
         this.stable.delete(p);
       }
     }
-    if(this.hits.size===this.target.pitches.length&&frame?.foreground===false)this.hits.clear();
-    return this.hits.size===this.target.pitches.length;
+    // A faint bass bin can share a loud harmonic with a different note.
+    // When one pitch alone would pass a chord, require a clear attack of
+    // its own. Keep the normal multi-key and single-note tests unchanged.
+    if(chordRule==='any'&&this.hits.size<this.target.pitches.length&&frame?.soloFloor){
+      for(const p of this.hits){
+        if(levels.get(p)<frame.soloFloor||frame.masked?.has(p))this.hits.delete(p);
+      }
+    }
+    // Both rules require a fresh, stable attack on a written pitch.
+    const enough=this.hits.size>0&&(chordRule==='any'||this.hits.size===this.target.pitches.length);
+    if(enough&&frame?.foreground===false){this.hits.clear();return false;}
+    return enough;
   }
 }
 
@@ -166,6 +176,7 @@ export class LivePitchTracker{
 }
 
 export class MicrophonePractice{
+  chordRule='all';
   constructor(player){this.player=player;this.hand='both';this.sensitivity='auto';this.floor=-72;this.status='停止中';this.level=0;this.db=-Infinity;this.detected=[];this.heldNotes=[];this.pending=false;this.monitor=new LivePitchTracker();}
   get adaptive(){return this.sensitivity==='auto'||this.sensitivity==='far';}
   get boost(){return this.adaptive&&this.stream?this.filter.gain:0;}
@@ -316,11 +327,17 @@ export class MicrophonePractice{
     const frame=this.input.listen(this.spectrum,peaks,sources,target,now,this.floor,this.hand);
     if(now<this.start)return;
     const {levels}=frame;
+    if(this.chordRule==='any'&&target?.pitches.length>1&&levels.size){
+      // Use relative levels so soft notes in a quiet room still count.
+      // A verified bass attack already carries its tracked octave level.
+      const noise=this.adaptive&&sources.size>4?this.filter.noise+38:-Infinity;
+      frame.soloFloor=10**(Math.max(noise,Math.max(...peaks.values())-14)/20);
+    }
     this.detected=target?target.pitches.filter(pitch=>levels.has(pitch)):[];
     // Tempo moves the cursor between attacks. The next written attack is
     // eligible immediately, including after a whole note played briefly.
     if(target!==this.armedTarget){this.matcher.arm(target,now);this.armedTarget=target;}
-    const matched=this.matcher.feed(levels,now,frame);
+    const matched=this.matcher.feed(levels,now,frame,this.chordRule);
     if(this.feedback?.complete&&now>this.feedback.until)this.feedback=null;
     if(target){
       this.status=now<this.readyAt?'マイクを準備中':this.position()<target.t-.002?'次の音を弾いてください':'この音を弾くまで待っています';
@@ -329,8 +346,11 @@ export class MicrophonePractice{
         if(matched){
           // The verification interval is already part of the performance.
           // Don't add it to every beat, especially in a run of short notes.
-          const onset=Math.min(...target.pitches.map(k=>this.matcher.stable.get(k)));
-          this.input.consume(target,now);
+          // Unplayed chord tones have no onset and must never be carried
+          // forward as sustained keys or highlighted in the score.
+          const pitches=[...this.matcher.hits];
+          const onset=Math.min(...pitches.map(k=>this.matcher.stable.get(k)));
+          this.input.consume({pitches,notes:target.notes},now);
           this.clock.accept(Math.max(onset,now-.22));this.matcher.attacks.clear();this.status='OK';
         }
         else if(this.matched.length){

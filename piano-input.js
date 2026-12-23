@@ -221,6 +221,7 @@ export class PianoInput {
   }
   listen(db,peaks,sources,target,now,floor,hand='both') {
     const levels=new Map(),onsets=new Set(),settle=new Map();
+    let masked;
     const history=this.frames;
     // A slow redraw is not a release. Keep one reference frame across a
     // brief rendering stall, while still requiring a live peak on return.
@@ -297,7 +298,13 @@ export class PianoInput {
       const voice=Math.max(...partials.slice(0,3));
       // Reject the skirt of a louder neighbouring peak. A weak upper
       // partial on its own is not reliable evidence of a fresh attack.
-      if(!bass&&(partials[0]<loud-24||target.pitches.length===1&&voice<loud-4))continue;
+      if(!bass&&partials[0]<loud-24)continue;
+      if(!bass&&voice<loud-4){
+        if(keys.length===1)continue;
+        // A quiet upper pitch may support the full chord, but it should
+        // not pass the chord by itself if it fails the single-key check.
+        (masked??=new Set()).add(p);
+      }
       // Use the recent trough, not a single preceding display frame.
       // On repeated notes the fundamental can barely change while two
       // partials brighten together as the hammer strikes again.
@@ -336,6 +343,6 @@ export class PianoInput {
     // must not complete a group, even if both pitches can still be heard.
     const foreground=strongest>=loud-7;
     history.push({t:now,db:db.slice(0,Math.ceil(4800*this.scale)),loud});
-    return {levels,onsets,settle,foreground};
+    return {levels,onsets,settle,foreground,masked};
   }
 }

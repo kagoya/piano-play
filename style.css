@@ -48,6 +48,16 @@ body.score-only .score-paper img{position:absolute;left:0;top:var(--crop-shift);
 .annotation-color{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;font-size:12px}.annotation-color select{min-height:40px;min-width:72px;padding:6px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink)}.score-only-controls .annotation-color{color:#fff}.score-toolbar,.score-actions{flex-wrap:wrap}
 
 .mic-options,.mic-line{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.mic-options label,.mic-panel label{font-size:12px}.mic-panel{border-top:1px solid var(--line);padding:16px 0}.mic-panel p{font-size:13px;line-height:1.7;margin:10px 0}.mic-line label{display:flex;align-items:center;gap:8px}.mic-line meter{width:100px}.mic-panel .mic-help{font-size:11px;color:var(--muted)}#micTarget{font-weight:600}#micHeard{color:var(--muted);min-height:1.7em}#scoreOnlyMic{width:100%;text-align:center;font-size:13px}body.score-only .mic-panel{display:none!important}
+#practiceHandLabel,#chordRuleLabel{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+#scoreOnlyMic{display:flex;align-items:center;justify-content:center;gap:10px}
+#scoreOnlyMic #scoreChord{flex:none;min-height:40px;padding:6px 12px;border:1px solid #ffffff66;background:#18342e;color:#fff;font-size:13px}
+#scoreOnlyMic #scoreChord[aria-pressed=true]{background:#d6f4df;color:#194832;border-color:#d6f4df}
+#scoreMicTarget{min-width:0;overflow-wrap:anywhere}
+@media(max-height:550px),(max-width:560px){
+  #scoreOnlyMic{gap:6px}
+  #scoreOnlyMic #scoreChord{min-height:36px;font-size:12px;padding:5px 8px}
+  .horizontal #scoreOnlyControls #scoreOnlyMic{padding:4px 7px;font-size:12px}
+}
 
 .resume-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 0}.resume-actions>span{font-size:12px;color:var(--muted)}.score-only-controls .resume-actions{padding:0;justify-content:center}.transport{flex-wrap:wrap}
 
