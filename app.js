@@ -116,7 +116,19 @@ async function getJSON(path) {
   return jsonAsset(match[1]);
 }
 const annotations=new AnnotationView({buttons:{fingers:[$('showFingers'),$('scoreOnlyFingers')],solfege:[$('showSolfege'),$('scoreOnlySolfege')]},colors:{fingers:[$('fingerColor')],solfege:[$('solfegeColor')]},read:store.get,save:store.set,makeURL:blobURL,onChange:view=>{horizontal.annotate(view);split.annotate(view);},onError:e=>toast(e.message)});
-setupFaceReader({player,follower,annotations,split,store});
+// A completed face reading can be repeated from either set of controls.
+// The player's paused position and microphone settings stay independent.
+let repeatFace=false;
+function setFaceRepeat(enabled){
+  if(repeatFace===enabled)return;
+  repeatFace=enabled;
+  for(const id of ['resumeBeginning','scoreOnlyBeginning']){
+    setText(id,enabled?'顔で最初から':id==='resumeBeginning'?'曲の最初から再生':'曲の最初から');
+    if(enabled)$(id).title='カメラをオンにして顔での譜めくりを最初から始めます';
+    else $(id).removeAttribute('title');
+  }
+}
+const faceReader=setupFaceReader({player,follower,annotations,split,store,onClose:setFaceRepeat});
 let objectURLs = [];
 function revokeURLs() { for (const url of objectURLs) URL.revokeObjectURL(url); objectURLs = []; }
 function blobURL(blob) { const url = URL.createObjectURL(blob); objectURLs.push(url); return url; }
@@ -144,6 +156,7 @@ function renderList() {
 function showLibrary(open) { $('library').classList.toggle('open', open); $('backdrop').hidden = !open; $('openLibrary').setAttribute('aria-expanded', String(open)); if (open) $('search').focus(); }
 function updateFavorite() { const on = selected && favorites.has(selected.id); $('favoriteButton').textContent = on ? '♥' : '♡'; $('favoriteButton').setAttribute('aria-pressed', String(!!on)); $('favoriteButton').setAttribute('aria-label', on ? 'お気に入りから削除' : 'お気に入りに追加'); }
 async function selectSong(song) {
+  setFaceRepeat(false);
   scoreMode.exit();feedback.clear();horizontal.load([],[]);split.clear();
   $('horizontalStart').disabled=true;
   $('faceOpen').disabled=$('faceQuick').disabled=true;
@@ -316,6 +329,7 @@ $('openLibrary').addEventListener('click', () => showLibrary(true)); $('closeLib
 async function beginPlayback(scoreOnly=true,line=horizontal.active){
   if(!ready||$('play').disabled)return;
   if(player.waitMode&&player.waitPractice.pending)return;
+  setFaceRepeat(false);
   if(player.waitMode)try{feedback.prepare();}catch(e){toast(e.message);}
   if(scoreOnly){if(!scoreMode.enter(line))return;}else scoreMode.exit();
   // Both play buttons must stay disabled until the audio is ready.
@@ -331,7 +345,9 @@ $('play').addEventListener('click',()=>{if(player.playing)player.pause();else be
 $('horizontalStart').addEventListener('click',()=>{if(player.playing)scoreMode.enter(true);else beginPlayback(true,true);});
 $('scoreOnlyStart').addEventListener('click',()=>{if(player.playing)scoreMode.exit();else beginPlayback(false);});
 async function resumeFrom(beginning){
-  if(!ready)return;const wasScoreOnly=scoreMode.active,position=beginning?0:player.measureStart();player.pause();
+  if(!ready)return;
+  if(beginning&&repeatFace)return faceReader.fromBeginning();
+  const wasScoreOnly=scoreMode.active,position=beginning?0:player.measureStart();player.pause();
   if(beginning&&player.mode==='ab'){player.setLoop('off');$('repeat').value='off';}
   player.seek(position);await beginPlayback(wasScoreOnly);
 }
@@ -339,7 +355,10 @@ for(const id of ['resumeBeginning','scoreOnlyBeginning'])$(id).addEventListener(
 for(const id of ['resumeMeasure','scoreOnlyMeasure'])$(id).addEventListener('click',()=>resumeFrom(false));
 $('pauseFollowing').addEventListener('click', () => player.pause());
 player.waitPractice.hand=$('practiceHand').value;
-$('practiceMode').addEventListener('change',()=>player.setWaitMode($('practiceMode').value==='mic'));
+$('practiceMode').addEventListener('change',()=>{
+  setFaceRepeat(false);
+  player.setWaitMode($('practiceMode').value==='mic');
+});
 $('practiceHand').addEventListener('change',()=>player.setPracticeHand($('practiceHand').value));
 function setChordRule(value,save=true){
   const any=value==='any',rule=any?'any':'all';
@@ -366,10 +385,12 @@ sensitivity.addEventListener('change',()=>{
 });
 $('micTest').addEventListener('click',async()=>{
   if(player.testing||player.waitPractice.pending){player.pause();return;}
+  setFaceRepeat(false);
   try{await player.testMic();}catch(e){toast(e.message);}
 });
 async function reconnectMic(){
   if(player.waitPractice.pending)return;
+  setFaceRepeat(false);
   try{await player.reconnectMic();}catch(e){toast(e.message);}
 }
 for(const id of ['micRetry','badgeRetry'])$(id).addEventListener('click',reconnectMic);
@@ -449,7 +470,7 @@ const prepareShell=(async()=>{
     if (!existing?.active || existing.active.scriptURL!==new URL('./sw.js',import.meta.url).href) await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
     else existing.update().catch(()=>{});
     await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),120000))]);
-    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v35');
+    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v36');
     for(const file of ['index.html','app.js','library.js','player.js','mic-wait.js','mic-staff.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','annotations.js','horizontal.js','split-score.js','note-feedback.js','face-signal.js','face-camera.js','face-reader.js','face-worker.js','mp-vision.js','mp-wasm.js','mp-vision.wasm','face_landmarker.task','MEDIAPIPE_LICENSE.txt','MEDIAPIPE_NOTICE.txt','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリ・音源・顔認識用のファイルが不足しています。オンラインで開き直してください。');
     offlineShellReady=true;const info=await metadata();if(info)$('storageState').textContent=`${info.songs.length}曲 保存済み · PCなしで使えます`;
     $('offlineHint').textContent='アプリ本体の保存は完了しています。保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';

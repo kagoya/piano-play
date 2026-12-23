@@ -15,7 +15,7 @@ function fittedBox(node,width,height){
 }
 
 // This reader owns only the displayed position. It never seeks or restarts audio.
-export function setupFaceReader({player,follower,annotations,split,store}){
+export function setupFaceReader({player,follower,annotations,split,store,onClose}){
   const dialog=el('faceDialog'),reader=el('faceReader'),paper=el('facePaper'),halves=el('faceHalves');
   const marker=el('faceRowMarker'),one=el('faceOne'),groupButton=el('faceGroup');
   let byRow=store.get('faceByRow',false)===true;
@@ -86,6 +86,7 @@ export function setupFaceReader({player,follower,annotations,split,store}){
     dialog.scrollTop=0;
   }
   function close(){
+    if(lastLayout)onClose?.(index()===total()-1);
     stop();settings();
     marker.hidden=true;
     reader.classList.remove('reading-lower');
@@ -250,8 +251,7 @@ export function setupFaceReader({player,follower,annotations,split,store}){
     el('faceMeter').style.transform='scaleX('+(progress||0)+')';
     if(state==='turn')trialUntil=time+1350;
   }
-  power.addEventListener('click',async()=>{
-    if(camera){stop();return;}
+  async function startCamera(){
     label('facePower','カメラを止める');
     label('faceStatus','準備中');
     label('faceResult','カメラの許可と顔認識の準備中…');
@@ -263,11 +263,13 @@ export function setupFaceReader({player,follower,annotations,split,store}){
       if(cam!==camera)return;
       ready=true;start.disabled=false;
       dialog.classList.add('camera-on');
+      return true;
     }catch(e){
       if(cam===camera)stop(/[ぁ-んァ-ン一-龥]/.test(e.message)?e.message:'顔認識の準備に失敗しました。オンラインでアプリを開き直してください。');
     }
-  });
-  start.addEventListener('click',()=>{
+  }
+  power.addEventListener('click',()=>camera?stop():startCamera());
+  function startReading(){
     if(!ready)return;
     if(follower.measures.length&&annotations.pages.length){
       try{split.prepare(annotations.pages);}catch(e){
@@ -291,6 +293,18 @@ export function setupFaceReader({player,follower,annotations,split,store}){
     dialog.scrollTop=0;
     render();showNav();
     el('faceSettings').focus({preventScroll:true});
+  }
+  start.addEventListener('click',startReading);
+  el('faceBeginning').addEventListener('click',()=>{
+    if(!ready||reader.hidden)return;
+    // Keep the stream and its camera alignment. A held gesture must be
+    // released before it can move the new first row.
+    page=0;visit=0;
+    gate.reset();
+    clearTimeout(navTimer);
+    el('faceNav').hidden=true;
+    render();
+    announce('最初に戻りました');
   });
   for(const id of ['faceOpen','faceQuick'])el(id).addEventListener('click',open);
   for(const id of ['faceClose','faceEnd'])el(id).addEventListener('click',close);
@@ -321,4 +335,12 @@ export function setupFaceReader({player,follower,annotations,split,store}){
   window.addEventListener('resize',()=>{if(!reader.hidden)render();});
   window.addEventListener('pagehide',close);
   document.addEventListener('visibilitychange',()=>{if(document.hidden&&dialog.open)close();});
+  return {
+    async fromBeginning(){
+      if(dialog.open)return;
+      open();
+      page=0;visit=0;
+      if(await startCamera())startReading();
+    }
+  };
 }

@@ -172,7 +172,9 @@ body.horizontal #faceQuick{display:none}
 .face-top{position:absolute;top:env(safe-area-inset-top);left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));pointer-events:none}
 #faceReader .face-top{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}
 #faceSettings{justify-self:start;max-width:100%}
-#faceEnd{grid-column:3;justify-self:end}
+.face-actions{grid-column:3;justify-self:end;display:flex;gap:4px}
+#faceBeginning{background:#f4eee3;color:#634328;border-radius:8px;min-height:36px;white-space:nowrap}
+#faceBeginning:active{background:#e6d7c1}
 @media(max-width:560px){
   #faceReader .face-top{grid-template-columns:minmax(0,1fr) auto auto}
 }
