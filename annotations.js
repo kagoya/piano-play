@@ -1,4 +1,5 @@
 import { inflateRaw } from './pako-inflate.js';
+import { upperDirection } from './follow.js';
 const NS='http://www.w3.org/2000/svg';
 const tags=new Set(['svg','title','desc','path','polyline','polygon','line','rect','circle','ellipse','g','defs','clipPath']);
 const attrs=new Set(['xmlns','version','baseProfile','viewBox','width','height','class','d','fill','fill-rule','points','stroke','stroke-linecap','stroke-linejoin','stroke-miterlimit','stroke-width','transform','x','y','x1','x2','y1','y2','cx','cy','r','rx','ry','id','clip-path','clip-rule','opacity']);
@@ -51,13 +52,14 @@ export class AnnotationView {
       document.body.append(svg);
       try{
         const view=svg.viewBox.baseVal,base=svg.getCTM()?.inverse();
-        if(view.height>0&&base)for(const el of svg.querySelectorAll('.Fingering,.Solfege,.VoltaSegment,.Tempo,.StaffText,.Jump,.Marker,.MeasureNumber,.Fermata,.Harmony')){
+        if(view.height>0&&base)for(const el of svg.querySelectorAll('.Fingering,.Solfege,.VoltaSegment,.Tempo,.StaffText,.Jump,.Marker,.MeasureNumber,.Fermata,.Harmony,.OttavaSegment,.SystemText')){
           const b=el.getBBox(),matrix=el.getCTM();if(!matrix||!b.height)continue;
           const transform=base.multiply(matrix),ys=[];
           for(const x of [b.x,b.x+b.width])for(const y of [b.y,b.y+b.height]){
             const point=svg.createSVGPoint();point.x=x;point.y=y;ys.push(point.matrixTransform(transform).y);
           }
-          boxes.push({top:(Math.min(...ys)-view.y)/view.height,bottom:(Math.max(...ys)-view.y)/view.height});
+          boxes.push({top:(Math.min(...ys)-view.y)/view.height,bottom:(Math.max(...ys)-view.y)/view.height,
+            above:upperDirection(el.getAttribute('class'))});
         }
       }finally{svg.remove();}
       result.set(index+1,boxes);

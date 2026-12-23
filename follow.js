@@ -52,6 +52,10 @@ export function cursorAt(m, time) {
   return Math.max(m.x,Math.min(m.x+m.w,a[1]+Math.max(0,b[1]-a[1])*fraction));
 }
 
+// In the score layers these directions sit above the upper staff. They
+// may be closer to the bass staff of the preceding system.
+export const upperDirection=kind=>kind==='OttavaSegment'||kind==='SystemText';
+
 export function scoreSystemBounds(measures,annotations=new Map()) {
   const pages=new Map(),result=new Map();
   for(const m of measures){
@@ -65,7 +69,11 @@ export function scoreSystemBounds(measures,annotations=new Map()) {
     for(const b of boxes){
       if(!Number.isFinite(b.top)||!Number.isFinite(b.bottom)||b.bottom<b.top)continue;
       let best=null,distance=Infinity;
-      for(const s of systems){const d=Math.max(s.y-b.bottom,b.top-s.end,0);if(d<distance){best=s;distance=d;}}
+      for(const s of systems){
+        if(b.above&&s.end<b.top)continue;
+        const d=Math.max(s.y-b.bottom,b.top-s.end,0);
+        if(d<distance){best=s;distance=d;}
+      }
       if(!best)continue;
       // The image can contain a staff with no playback visit. Preserve
       // its labels in the page crop without enlarging a different row.

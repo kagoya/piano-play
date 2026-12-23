@@ -6,20 +6,27 @@ export function writtenNotes(score) {
   const result=[];
   const staffs=Array.from(score.children).filter(e=>e.tagName==='Staff');
   for(const [hand,staff] of staffs.entries()) {
-    let clef=hand?'F':'G';
+    let clef=hand?'F':'G', octaveShift=0;
     const measures=Array.from(staff.children).filter(e=>e.tagName==='Measure');
     for(const [index,m] of measures.entries()) {
       const list=result[index]??=[];
       for(const voice of m.querySelectorAll('voice')) for(const item of voice.children) {
         if(item.tagName==='Harmony') list.hasHarmony=true;
         if(item.tagName==='Clef') clef=item.querySelector('concertClefType')?.textContent||clef;
+        // MuseScore stores the written pitch. The ottava starts before
+        // the first affected chord and can end on a different system.
+        if(item.tagName==='Spanner' && item.getAttribute('type')==='Ottava'){
+          const type=item.querySelector('Ottava > subtype')?.textContent;
+          if(type) octaveShift=({'8va':12,'8vb':-12,'15ma':24,'15mb':-24})[type]??0;
+          else if(item.querySelector('prev')) octaveShift=0;
+        }
         if(item.tagName!=='Chord') continue;
         for(const note of item.querySelectorAll('Note')) {
           const pitch=Number(note.querySelector('pitch')?.textContent);
           const tpc=Number(note.querySelector('tpc')?.textContent);
           const letter=((tpc-14)*4%7+7)%7, accidental=Math.floor((tpc-13)/7);
           const step=Math.floor((pitch-accidental)/12)*7+letter;
-          list.push({pitch,hand,y:((clef==='F'?33:45)-step)/2,
+          list.push({pitch:pitch+octaveShift,hand,y:((clef==='F'?33:45)-step)/2,
             tied:!!note.querySelector('Spanner[type="Tie"] > prev')});
         }
       }

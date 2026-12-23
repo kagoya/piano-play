@@ -1,6 +1,6 @@
 // Engrave one continuous grand staff from the validated, on-device page layers.
 // Coordinates in the line model are staff spaces, independent of device pixels.
-import { visitAt, motionCurve } from './follow.js';
+import { visitAt, motionCurve, upperDirection } from './follow.js';
 export { motionCurve };
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -55,7 +55,8 @@ function readSystems(root) {
         y=Math.min(...ys); height=Math.max(...ys)-y;
       }
       const cy=y+height/2;
-      const system=systems.reduce((a,b)=>
+      const direction=upperDirection(kind)&&systems.find(s=>s.top>=cy);
+      const system=direction||systems.reduce((a,b)=>
         Math.abs(cy-(b.top+b.bass)/2-2*space)<Math.abs(cy-(a.top+a.bass)/2-2*space)?b:a);
       const lower=kind!=='Lyrics' && cy>(system.top+system.bass)/2+2*space;
       const glyph={el,kind,lower,left:x/space,right:(x+width)/space,cx:(x+width/2)/space,

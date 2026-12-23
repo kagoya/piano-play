@@ -1,4 +1,4 @@
-import { visitAt, cursorAt } from './follow.js';
+import { visitAt, cursorAt, upperDirection } from './follow.js';
 
 const NS='http://www.w3.org/2000/svg';
 function shape(tag,attrs){
@@ -40,7 +40,8 @@ function pageRows(root){
       }
       const cy=(top+bottom)/2;
       const distance=r=>Math.max(r.top-cy,cy-r.bottom,0);
-      const row=rows.reduce((a,b)=>distance(b)<distance(a)?b:a);
+      const direction=upperDirection(kind)&&rows.find(r=>r.top>=cy);
+      const row=direction||rows.reduce((a,b)=>distance(b)<distance(a)?b:a);
       row.ink.push(el);
       row.first=Math.min(row.first,top);row.last=Math.max(row.last,bottom);
       // Directions after a final bar line can extend beyond the paper.
