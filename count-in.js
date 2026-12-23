@@ -31,13 +31,23 @@ export function parseMeasureTiming(xml,fallbackTempo=120,onScore) {
   if(document.querySelector('parsererror'))throw new Error('楽譜の拍子情報が正しくありません。');
   const score=document.querySelector('Score'),staff=score&&Array.from(score.children).find(e=>e.tagName==='Staff'&&e.querySelector('Measure'));
   if(!staff)throw new Error('楽譜に小節が見つかりません。');
-  let beats=4,unit=4,bpm=fallbackTempo;const measures=[];
+  let beats=4,unit=4,bpm=fallbackTempo,pulse;const measures=[];
   for(const measure of Array.from(staff.children).filter(e=>e.tagName==='Measure')){
     const signature=measure.querySelector('TimeSig');
     if(signature){beats=Number(signature.querySelector('sigN')?.textContent);unit=Number(signature.querySelector('sigD')?.textContent);}
-    const tempo=measure.querySelector('Tempo tempo');if(tempo)bpm=Number(tempo.textContent)*60;
+    const tempo=measure.querySelector('Tempo tempo');
+    if(tempo){
+      bpm=Number(tempo.textContent)*60;
+      // MuseScore stores quarter notes per second even for a dotted or half-note mark.
+      const symbols=Array.from(tempo.parentElement.querySelectorAll('text sym'),s=>s.textContent);
+      const beat=symbols.find(s=>/^metNote/.test(s));
+      pulse=({metNoteQuarterUp:1,metNoteHalfUp:2,metNote8thUp:.5})[beat];
+      if(pulse&&symbols.includes('metAugmentationDot'))pulse*=1.5;
+    }
     if(!Number.isInteger(beats)||beats<1||beats>12||![1,2,4,8,16,32].includes(unit)||!Number.isFinite(bpm)||bpm<10||bpm>600)throw new Error('拍子またはテンポが正しくありません。');
-    measures.push({beats,unit,bpm});
+    const len=measure.getAttribute('len')?.match(/^(\d+)\/(\d+)$/);
+    const quarters=len&&+len[2]>0?4*Number(len[1])/Number(len[2]):beats*4/unit;
+    measures.push({beats,unit,bpm,pulse,quarters});
   }
   onScore?.(score);
   return measures;
@@ -47,9 +57,18 @@ export async function readMeasureTiming(blob,fallbackTempo,onScore) {
   return parseMeasureTiming(scoreXML(new Uint8Array(await blob.arrayBuffer())),fallbackTempo,onScore);
 }
 
-export function countInPlan(bars,rate,timing) {
+export function beatPattern(timing,followMark=true){
+  const {beats=4,unit=4,bpm=120,pulse}=timing||{};
+  const count=beats*4/unit/pulse;
+  const marked=followMark&&Number.isInteger(count)&&count>0&&count<=32;
+  const length=marked?pulse:4/unit;
+  return {count:marked?count:beats,seconds:60*length/bpm,length};
+}
+
+export function countInPlan(bars,rate,timing,followMark=false) {
   bars=Number(bars);if(![1,2].includes(bars))return null;
-  const {beats=4,unit=4,bpm=120}=timing||{};
-  const beatSeconds=60/bpm*4/unit/rate;
-  return {bars,beats,unit,bpm,beatSeconds,totalBeats:bars*beats,duration:bars*beats*beatSeconds};
+  const {beats:meterBeats=4,unit=4,bpm=120}=timing||{};
+  const {count:beats,seconds}=beatPattern(timing,followMark);
+  const beatSeconds=seconds/rate;
+  return {bars,beats,meterBeats,unit,bpm,beatSeconds,totalBeats:bars*beats,duration:bars*beats*beatSeconds};
 }

@@ -381,6 +381,28 @@ body.score-only .toast{z-index:55}
 .score-paper,#splitScore,#horizontalScore,#facePaper,#faceHalves{cursor:pointer}
 #faceBarMarker{position:absolute;pointer-events:none;border-left:3px solid #087dce;background:#ffce4040;mix-blend-mode:multiply}
 #faceNav #facePlayHere{background:#fff2c7;color:#49331e;font-weight:600}
+.metronome{display:inline-flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap}
+button.metronome b{font-size:11px;min-width:2.2em;letter-spacing:.02em}
+#metronome{min-height:44px;padding:6px 11px;font-size:13px}
+#metronome[aria-pressed=true]{color:#fff;background:var(--ink);border-color:var(--ink)}
+#scoreOnlyMetronome[aria-pressed=true]{background:#ffe4a7;color:#49331e}
+@media(min-width:980px) and (max-width:1280px) and (min-height:551px){
+  body.score-only:not(.horizontal) .score-only-controls{gap:7px;padding:10px 12px;font-size:14px}
+  body.score-only:not(.horizontal) .score-only-controls button{padding:8px 10px}
+}
+@media(max-width:560px){
+  #metronome{padding:6px 8px}
+  .count-in-control{gap:6px}
+}
+@media(orientation:landscape) and (max-height:550px){
+  .horizontal #scoreOnlyMetronome span{display:none}
+  .horizontal #scoreOnlyMetronome{gap:2px;padding:5px 7px;min-width:44px}
+  .horizontal #scoreOnlyExit span,.horizontal #scoreOnlySkip span{display:none}
+}
+@media(orientation:landscape) and (max-width:610px){
+  .horizontal #scoreOnlyMetronome{padding-inline:4px}
+  .horizontal .score-only-controls button{padding-inline:4px}
+}
 @media(max-width:540px){
   #faceNav #facePlayHere:not([hidden]){display:block;margin:0 0 6px;width:100%}
 }

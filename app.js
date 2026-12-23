@@ -2,7 +2,7 @@ import { AnnotationView } from './annotations.js';
 import { metadata, asset, jsonAsset, importLibrary, verifyStored } from './library.js';
 import { PianoPlayer, clamp } from './player.js';
 import { ScoreFollower } from './follow.js';
-import { readMeasureTiming } from './count-in.js';
+import { beatPattern, readMeasureTiming } from './count-in.js';
 import { ScoreOnlyMode } from './score-mode.js';
 import { HorizontalScore } from './horizontal.js';
 import { SplitScore } from './split-score.js';
@@ -108,6 +108,20 @@ let songs = [], selected = null, starFilter = 0, onlyFavorites = false, favorite
 $('countIn').value=String(store.get('countIn',0));if($('countIn').selectedIndex<0)$('countIn').value='0';
 player.setCountIn(Number($('countIn').value));
 $('countIn').addEventListener('change',()=>{player.setCountIn(Number($('countIn').value));store.set('countIn',Number($('countIn').value));});
+const metronomeButtons=[$('metronome'),$('scoreOnlyMetronome')];
+function setMetronome(on){
+  player.setMetronome(on);
+  for(const button of metronomeButtons){
+    button.setAttribute('aria-pressed',String(on));
+    button.querySelector('b').textContent=on?'ON':'OFF';
+  }
+}
+setMetronome(store.get('metronome',false)===true);
+for(const button of metronomeButtons)button.addEventListener('click',()=>{
+  setMetronome(!player.metronome);
+  store.set('metronome',player.metronome);
+  if(player.metronome&&player.waitMode)toast('マイク練習で音が混ざるときは、イヤホンをお使いください。');
+});
 const time = value => { const s = Math.max(0, Math.floor(value || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 function toast(message) { $('toast').textContent = message; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 4000); }
 async function getJSON(path) {
@@ -309,11 +323,13 @@ function updateTransport() {
   $('countInPanel').hidden=!counting;
   if(counting){
     $('countInBeat').textContent=String(counting.beat);
-    $('countInBar').textContent=`${counting.bar} / ${counting.bars} 小節 · ${counting.beats}/${counting.unit}拍子`;
+    $('countInBar').textContent=`${counting.bar} / ${counting.bars} 小節 · ${counting.meterBeats}/${counting.unit}拍子`;
     if($('countInDots').children.length!==counting.beats){$('countInDots').replaceChildren(...Array.from({length:counting.beats},()=>document.createElement('span')));}
     Array.from($('countInDots').children).forEach((dot,i)=>dot.classList.toggle('active',i===counting.beat-1));
   }
-  $('countInHint').textContent=`${timing.beats}/${timing.unit}拍子 · ♩=${Math.round(timing.bpm*player.rate)}`;
+  const pulse=player.metronome?beatPattern(timing).length:1;
+  const beatLabel=({2:'二分音符',1.5:'付点四分音符',.5:'八分音符'})[pulse]||'♩';
+  setText('countInHint',`${timing.beats}/${timing.unit}拍子 · ${beatLabel}=${Math.round(timing.bpm*player.rate/pulse)}`);
   $('followingPlayer').hidden = !player.playing || (!follower.measures.length&&!counting);
   const startLabel=player.waitMode?'練習開始':'再生';
   $('playLabel').textContent = player.playing ? '一時停止' : startLabel; $('playIcon').textContent = player.playing ? 'Ⅱ' : '▶'; $('play').setAttribute('aria-label', player.playing ? '一時停止' : startLabel);
@@ -525,8 +541,8 @@ const prepareShell=(async()=>{
     if (!existing?.active || existing.active.scriptURL!==new URL('./sw.js',import.meta.url).href) await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
     else existing.update().catch(()=>{});
     await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),120000))]);
-    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v42');
-    for(const file of ['index.html','app.js','library.js','player.js','mic-wait.js','mic-staff.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','measure-tap.js','annotations.js','horizontal.js','split-score.js','note-feedback.js','face-signal.js','face-camera.js','face-reader.js','face-worker.js','mp-vision.js','mp-wasm.js','mp-vision.wasm','face_landmarker.task','MEDIAPIPE_LICENSE.txt','MEDIAPIPE_NOTICE.txt','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリ・音源・顔認識用のファイルが不足しています。オンラインで開き直してください。');
+    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v43');
+    for(const file of ['index.html','app.js','library.js','player.js', 'metronome.js','mic-wait.js','mic-staff.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','measure-tap.js','annotations.js','horizontal.js','split-score.js','note-feedback.js','face-signal.js','face-camera.js','face-reader.js','face-worker.js','mp-vision.js','mp-wasm.js','mp-vision.wasm','face_landmarker.task','MEDIAPIPE_LICENSE.txt','MEDIAPIPE_NOTICE.txt','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリ・音源・顔認識用のファイルが不足しています。オンラインで開き直してください。');
     offlineShellReady=true;const info=await metadata();if(info)$('storageState').textContent=`${info.songs.length}曲 保存済み · PCなしで使えます`;
     $('offlineHint').textContent='アプリ本体の保存は完了しています。保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';
   }catch(e){$('offlineHint').textContent=e.message;$('storageState').textContent='オフライン準備が未完了です';}

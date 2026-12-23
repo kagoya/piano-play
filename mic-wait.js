@@ -275,10 +275,11 @@ export class MicrophonePractice{
     const p=this.player,now=p.ctx.currentTime;
     this.feedback=null;this.heldNotes=[];this.detected=[];this.monitor.clear();
     this.clock=new WaitClock(practiceTargets(p.practiceNotes,this.hand).filter(g=>g.t>=(p.loopStart??0)-.002),p.end,p.loopStart);
-    const plan=withCountIn?countInPlan(p.countInBars,p.rate,p.timingAt(p.base)):null;
+    const plan=withCountIn?countInPlan(p.countInBars,p.rate,p.timingAt(p.base),p.metronome):null;
     this.plan=plan?{...plan,start:now+.06}:null;this.start=now+.06+(plan?.duration||0);
     if(plan)for(let i=0;i<plan.totalBeats;i++)p.countClick(this.plan.start+i*plan.beatSeconds,i%plan.beats===0);
     this.clock.reset(p.base,this.start,p.rate);this.matcher=new AttackMatcher();this.armedTarget=null;
+    p.resetBeats(p.base);
     this.input.nextAttack(now);
     this.status='次の音を弾いてください';this.readyAt=this.start+.10;
   }
@@ -316,6 +317,8 @@ export class MicrophonePractice{
   }
   tick(){
     const p=this.player,now=p.ctx.currentTime;if(!this.analyser)return;
+    // Allow a click at the waiting chord once, but never click past it.
+    if(p.metronome)p.scheduleBeats(this.clock.base,this.clock.anchor,now,now+.045,(this.clock.target?.t??p.end)+.002);
     if(!this.sample()){
       this.detected=[];this.heldNotes=[];this.feedback=null;
       this.input.nextAttack(now);this.matcher.attacks.clear();this.armedTarget=null;
