@@ -111,7 +111,7 @@ const time = value => { const s = Math.max(0, Math.floor(value || 0)); return Ma
 function toast(message) { $('toast').textContent = message; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 4000); }
 async function getJSON(path) {
   if (path === '/data/catalog.json') return (await metadata())?.songs || [];
-  const match = path.match(/^\/data\/(\d{2}\/notes\.json)$/);
+  const match = path.match(/^\/data\/(\d{2,3}\/notes\.json)$/);
   if (!match) throw new Error('保存データを読み込めません。');
   return jsonAsset(match[1]);
 }
@@ -163,7 +163,9 @@ async function selectSong(song) {
   const id = ++requestId; ready = false; player.pause(); annotations.clear(); follower.clear(); selected = song; store.set('lastSong', song.id); showLibrary(false); renderList(); updateFavorite();
   $('play').disabled = true; $('status').textContent = '読み込み中'; $('songTitle').textContent = song.title; $('songNumber').textContent = `${scoreNumber(song)} / MY PIANO COLLECTION`;
   $('reviewNotice').hidden=!['pending','inferred'].includes(song.reviewStatus);
-  $('reviewNotice').textContent=song.reviewStatus==='inferred'?'原本で欠けている音符・指番号を参考動画から補完しています。欠損した歌詞は前後の文脈から補っています。':'原本との照合が未完了です。音符・リズム・指番号・歌詞には確認中の箇所があります。';
+  $('reviewNotice').textContent=song.collection==='green' && song.reviewStatus==='inferred'
+    ?'原本で読めない箇所は、同じフレーズや前後の音から補いました。'
+    :song.reviewStatus==='inferred'?'原本で欠けている音符・指番号を参考動画から補完しています。欠損した歌詞は前後の文脈から補っています。':'原本との照合が未完了です。音符・リズム・指番号・歌詞には確認中の箇所があります。';
   $('songMeta').textContent = `${bookName(song)?bookName(song)+'の楽譜　·　':''}難易度 ${'★'.repeat(song.stars)}　·　${song.pages}ページ　·　原本 p.${song.sourcePages.join('–')}`;
   document.title = `${song.title} — わたしのピアノ`; $('duration').textContent = time(song.duration); $('currentTime').textContent = '0:00'; $('progress').value = 0;
   $('repeat').value = 'off'; $('practiceHint').textContent = '速度を変えても、音程はそのまま。';
@@ -470,7 +472,7 @@ const prepareShell=(async()=>{
     if (!existing?.active || existing.active.scriptURL!==new URL('./sw.js',import.meta.url).href) await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
     else existing.update().catch(()=>{});
     await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),120000))]);
-    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v39');
+    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v40');
     for(const file of ['index.html','app.js','library.js','player.js','mic-wait.js','mic-staff.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','annotations.js','horizontal.js','split-score.js','note-feedback.js','face-signal.js','face-camera.js','face-reader.js','face-worker.js','mp-vision.js','mp-wasm.js','mp-vision.wasm','face_landmarker.task','MEDIAPIPE_LICENSE.txt','MEDIAPIPE_NOTICE.txt','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリ・音源・顔認識用のファイルが不足しています。オンラインで開き直してください。');
     offlineShellReady=true;const info=await metadata();if(info)$('storageState').textContent=`${info.songs.length}曲 保存済み · PCなしで使えます`;
     $('offlineHint').textContent='アプリ本体の保存は完了しています。保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';
