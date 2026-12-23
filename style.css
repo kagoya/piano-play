@@ -367,3 +367,17 @@ body.score-only .toast{z-index:55}
   .horizontal #micBadge #liveStaff .mic-bass{margin-top:-6px}
   #horizontalScore:has(~ #micBadge:not([hidden])) .line-window{--mic-margin:max(122px,114px + env(safe-area-inset-top),env(safe-area-inset-bottom))}
 }
+.song-facts{display:flex;flex-wrap:wrap;align-items:center;gap:0 14px;margin-top:7px}
+.song-facts #songMeta{margin:0;line-height:1.7}
+#openIntro{display:inline-flex;align-items:center;gap:6px;min-height:44px;margin:-6px 0;padding:5px 5px;color:#86462e;font-size:14px;font-weight:600;border-radius:8px}
+#openIntro:hover,#openIntro:active{background:#f6eadf}
+#introDialog{max-width:550px;padding:16px clamp(20px,4vw,32px) 28px;box-shadow:0 16px 60px #21190824}
+#introDialog .dialog-head{padding-bottom:8px;border-bottom:1px solid var(--line);color:#874529;font-size:14px;letter-spacing:.06em}
+#closeIntro{color:var(--ink);margin-right:-8px;min-width:44px}
+#introTitle{margin:19px 0 12px;font-size:clamp(21px,3vw,26px);text-wrap:pretty;overflow-wrap:anywhere}
+#introText{margin:0;color:#302c28;font-size:17px;line-height:1.95;line-break:strict;overflow-wrap:anywhere;white-space:pre-line}
+@media(max-width:640px){
+  .song-facts{row-gap:6px}
+  #openIntro{margin-left:-4px}
+  #introText{font-size:16px;line-height:1.85}
+}

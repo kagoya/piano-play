@@ -134,6 +134,26 @@ function revokeURLs() { for (const url of objectURLs) URL.revokeObjectURL(url); 
 function blobURL(blob) { const url = URL.createObjectURL(blob); objectURLs.push(url); return url; }
 const bookName=s=>({red:'赤',green:'緑',blue:'青'}[s.collection]||'');
 const scoreNumber=s=>bookName(s)+String(s.sourceNumber||s.id).padStart(2,'0');
+// Read the introduction from the private score so the offline copy and MSCZ agree.
+const introDialog = $('introDialog');
+function setIntro(song, text = '') {
+  if (introDialog.open) introDialog.close();
+  $('openIntro').hidden = !text;
+  $('introNumber').textContent = scoreNumber(song);
+  $('introTitle').textContent = song.title;
+  $('introText').textContent = text;
+}
+$('openIntro').addEventListener('click', () => {
+  if (!$('introText').textContent) return;
+  introDialog.showModal();
+  introDialog.scrollTop = 0;
+});
+$('closeIntro').addEventListener('click', () => introDialog.close());
+introDialog.addEventListener('click', e => {
+  if (e.target !== introDialog) return;
+  const rect = introDialog.getBoundingClientRect();
+  if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) introDialog.close();
+});
 function renderList() {
   const query = $('search').value.trim().normalize('NFKC').toLocaleLowerCase('ja');
   const filtered = songs.filter(s => (!starFilter || s.stars === starFilter) && (!onlyFavorites || favorites.has(s.id)) && (bookName(s)+' '+s.title).normalize('NFKC').toLocaleLowerCase('ja').includes(query));
@@ -156,6 +176,7 @@ function renderList() {
 function showLibrary(open) { $('library').classList.toggle('open', open); $('backdrop').hidden = !open; $('openLibrary').setAttribute('aria-expanded', String(open)); if (open) $('search').focus(); }
 function updateFavorite() { const on = selected && favorites.has(selected.id); $('favoriteButton').textContent = on ? '♥' : '♡'; $('favoriteButton').setAttribute('aria-pressed', String(!!on)); $('favoriteButton').setAttribute('aria-label', on ? 'お気に入りから削除' : 'お気に入りに追加'); }
 async function selectSong(song) {
+  setIntro(song);
   setFaceRepeat(false);
   scoreMode.exit();feedback.clear();horizontal.load([],[]);split.clear();
   $('horizontalStart').disabled=true;
@@ -174,9 +195,15 @@ async function selectSong(song) {
     const [data, pdf, mscz, ...pages] = await Promise.all([jsonAsset(prefix + 'notes.json'), asset(prefix + 'score.pdf'), asset(prefix + 'score.mscz'), ...Array.from({length:song.pages},(_,i)=>asset(prefix + `page-${i+1}.webp`))]);
     if (id !== requestId) return;
     if (!Array.isArray(data.notes) || !data.notes.length || !Number.isFinite(data.duration) || data.duration <= .5) throw new Error('再生データが正しくありません。');
-    let measureTiming=[],written=[];
-    try{measureTiming=await readMeasureTiming(mscz,data.tempo,score=>{written=writtenNotes(score);});}catch(e){toast('拍子を読み取れないため、この曲のカウントインは使えません。');}
+    let measureTiming=[],written=[],introduction='';
+    try {
+      measureTiming=await readMeasureTiming(mscz,data.tempo,score=>{
+        introduction=score.querySelector('metaTag[name="曲紹介"]')?.textContent.trim() || '';
+        written=writtenNotes(score);
+      });
+    } catch(e){toast('拍子を読み取れないため、この曲のカウントインは使えません。');}
     if(id!==requestId)return;
+    setIntro(song,introduction);
     $('countIn').disabled=!measureTiming.length;
     revokeURLs(); $('pdfLink').href = blobURL(pdf); $('msczLink').href = blobURL(mscz); $('msczLink').download = song.title + '.mscz';
     $('pageCount').textContent = `全${song.pages}ページ`; $('pageSelect').replaceChildren(); $('score').replaceChildren();
@@ -447,7 +474,7 @@ player.addEventListener('interrupted', () => toast('再生を一時停止しま�
 // Recreate it on the next explicit tap, never reopen a background mic.
 function leavePage(){player.pause();player.discardAudio();}
 document.addEventListener('visibilitychange', () => { if (document.hidden) leavePage(); }); window.addEventListener('pagehide', leavePage);
-document.addEventListener('keydown', e => { if (e.code === 'Space' && !/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement.tagName) && !$('help').open) { e.preventDefault(); $('play').click(); } if (e.key === 'Escape') showLibrary(false); });
+document.addEventListener('keydown', e => { if (e.code === 'Space' && !/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement.tagName) && !document.querySelector('dialog[open]')) { e.preventDefault(); $('play').click(); } if (e.key === 'Escape') showLibrary(false); });
 let offlineShellReady = false;
 function networkState() { $('networkState').textContent = navigator.onLine ? '端末内で再生' : 'オフライン'; $('networkState').classList.toggle('network-offline', !navigator.onLine); }
 window.addEventListener('online',networkState);window.addEventListener('offline',networkState);networkState();
@@ -472,7 +499,7 @@ const prepareShell=(async()=>{
     if (!existing?.active || existing.active.scriptURL!==new URL('./sw.js',import.meta.url).href) await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
     else existing.update().catch(()=>{});
     await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),120000))]);
-    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v40');
+    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v41');
     for(const file of ['index.html','app.js','library.js','player.js','mic-wait.js','mic-staff.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','annotations.js','horizontal.js','split-score.js','note-feedback.js','face-signal.js','face-camera.js','face-reader.js','face-worker.js','mp-vision.js','mp-wasm.js','mp-vision.wasm','face_landmarker.task','MEDIAPIPE_LICENSE.txt','MEDIAPIPE_NOTICE.txt','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリ・音源・顔認識用のファイルが不足しています。オンラインで開き直してください。');
     offlineShellReady=true;const info=await metadata();if(info)$('storageState').textContent=`${info.songs.length}曲 保存済み · PCなしで使えます`;
     $('offlineHint').textContent='アプリ本体の保存は完了しています。保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';
