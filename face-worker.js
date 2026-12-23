@@ -18,7 +18,8 @@ self.onmessage=async({data})=>{
       self.postMessage({ready:true});
     }else{
       const result=model.detectForVideo(data.frame,data.now);
-      self.postMessage({scores:result.faceBlendshapes?.[0]?.categories||null,now:data.now});
+      self.postMessage({scores:result.faceBlendshapes?.[0]?.categories||null,
+        matrix:result.facialTransformationMatrixes?.[0]?.data,now:data.now});
     }
   }catch{self.postMessage({failed:true});}
   finally{data.frame?.close();}

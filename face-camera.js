@@ -4,12 +4,20 @@ const url=file=>new URL(file,import.meta.url).href;
 const files={wasmLoaderPath:url('mp-wasm.js'),wasmBinaryPath:url('mp-vision.wasm'),crossOriginStorage:false};
 const options={
   baseOptions:{modelAssetPath:url('face_landmarker.task'),delegate:'CPU'},
-  runningMode:'VIDEO',numFaces:1,outputFaceBlendshapes:true
+  runningMode:'VIDEO',numFaces:1,outputFaceBlendshapes:true,outputFacialTransformationMatrixes:true
 };
 const keys=['eyeBlinkRight','eyeBlinkLeft','mouthRight','mouthLeft','jawOpen'];
-function scores(categories){
+// The unmirrored camera sees the player's right on its left. In MediaPipe's
+// column-major pose, the first axis tilts toward the camera on a right turn.
+export function headYaw(matrix){
+  if(matrix?.length!==16)return null;
+  const lateral=Math.hypot(matrix[0],matrix[1]),depth=matrix[2];
+  if(!Number.isFinite(lateral+depth)||Math.hypot(lateral,depth)<.01||!(matrix[10]>0))return null;
+  return Math.atan2(depth,lateral)*180/Math.PI;
+}
+function scores(categories,matrix){
   if(!categories?.length)return null;
-  const data={};
+  const data={yaw:headYaw(matrix)};
   for(const {categoryName,score} of categories)if(keys.includes(categoryName))data[categoryName]=score;
   return keys.every(k=>Number.isFinite(data[k]))?data:null;
 }
@@ -82,7 +90,7 @@ export class FaceCamera{
         if(this.stopped||this.worker!==worker)return;
         if(data.ready)finish(true);
         else if(data.failed)failed();
-        else this.result(data.scores,data.now);
+        else this.result(data.scores,data.now,data.matrix);
       };
       worker.postMessage({files,options});
     });
@@ -100,11 +108,11 @@ export class FaceCamera{
     try{await this.startMain();this.lastAnswer=performance.now();this.busy=false;}
     catch{this.fail('顔を判定できませんでした。カメラを入れ直してください。');}
   }
-  result(categories,t){
+  result(categories,t,matrix){
     if(this.stopped)return;
     this.busy=false;
     this.lastAnswer=performance.now();
-    this.onSample(this.lastAnswer-t<450?scores(categories):null,t);
+    this.onSample(this.lastAnswer-t<450?scores(categories,matrix):null,t);
   }
   tick(t){
     if(this.stopped)return;
@@ -127,7 +135,10 @@ export class FaceCamera{
           if(this.stopped||this.worker!==worker){frame.close();return;}
           worker.postMessage({frame,now:t},[frame]);
         }).catch(()=>this.fallback());
-      }else this.result(this.model.detectForVideo(this.frame,t).faceBlendshapes?.[0]?.categories,t);
+      }else{
+        const result=this.model.detectForVideo(this.frame,t);
+        this.result(result.faceBlendshapes?.[0]?.categories,t,result.facialTransformationMatrixes?.[0]?.data);
+      }
     }catch{this.fail('顔の認識を続けられません。カメラを入れ直してください。');}
   }
   fail(message){if(!this.stopped)this.onError(message);}

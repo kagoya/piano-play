@@ -1,5 +1,5 @@
 import { FaceCamera } from './face-camera.js';
-import { FaceSignal } from './face-signal.js';
+import { FaceSignal, HeadCenter, headTarget, usesHead } from './face-signal.js';
 import { visitAt } from './follow.js';
 
 const el=id=>document.getElementById(id);
@@ -10,17 +10,33 @@ export function setupFaceReader({player,follower,annotations,split,store}){
   const dialog=el('faceDialog'),reader=el('faceReader'),paper=el('facePaper'),halves=el('faceHalves');
   const layout=el('faceLayout'),method=el('faceMethod'),hold=el('faceHold');
   const easy=el('faceEasy'),reverse=el('faceReverse'),power=el('facePower'),start=el('faceStart');
-  const gate=new FaceSignal();
+  const gate=new FaceSignal(),center=new HeadCenter(),align=el('faceCenter');
+  let lastYaw=null;
   let camera=null,ready=false,images=[],page=0,visit=0,size=1,lastLayout=null;
   let navTimer,noticeUntil=0,trialUntil=0;
   const prefs=()=>({mode:method.value,hold:Number(hold.value),easy:easy.checked,reverse:reverse.checked});
   function guide(){
-    const what={eyes:'片目を閉じて',mouth:'口を片側に寄せて',both:'片目を閉じるか、口を片側に寄せて'}[method.value];
-    label('faceGuide',what+'ください。'+(reverse.checked?'左で次へ、右で前へ。':'右で次へ、左で前へ。')+'一度表情を戻し、次の操作まで2秒あけます。');
+    const head=usesHead(method.value);
+    const what={eyes:'片目を閉じます。',mouth:'口を片側に寄せます。',both:'片目を閉じるか、口を片側に寄せます。',
+      head:'正面から左右に約'+headTarget(easy.checked)+'°顔を向けます。',
+      all:'顔を約'+headTarget(easy.checked)+'°横に向けるか、ウィンクや口を寄せる動きで操作します。'}[method.value];
+    label('faceGuide',what+(reverse.checked?'左で次へ、右で前へ。':'右で次へ、左で前へ。')+(head?'正面に戻し、':'表情を戻し、')+'次の操作まで2秒あけます。');
+    align.hidden=!head||!ready;
     label('faceLeft',reverse.checked?'左で次へ':'左で前へ');
     label('faceRight',reverse.checked?'右で前へ':'右で次へ');
     gate.release();trialUntil=0;
   }
+  align.addEventListener('click',()=>{
+    if(!ready||!center.align(lastYaw))return;
+    gate.reset();trialUntil=performance.now()+1000;
+    label('faceResult','今の向きを正面に設定しました');
+    el('faceMeter').style.transform='scaleX(0)';
+    dialog.removeAttribute('data-side');
+  });
+  matchMedia('(orientation: portrait)').addEventListener('change',()=>{
+    if(!camera)return;
+    center.reset();lastYaw=null;gate.release();trialUntil=0;
+  });
   for(const control of [layout,method,hold,easy,reverse]){
     const key=control.id;
     if(control.type==='checkbox')control.checked=store.get(key,false)===true;
@@ -34,6 +50,7 @@ export function setupFaceReader({player,follower,annotations,split,store}){
     });
   }
   function resetStatus(message){
+    center.reset();lastYaw=null;align.hidden=true;
     label('faceStatus','カメラ OFF');
     label('faceResult',message||'カメラをオンにして動作を確認');
     el('faceMeter').style.transform='scaleX(0)';
@@ -142,20 +159,29 @@ export function setupFaceReader({player,follower,annotations,split,store}){
   }
   function sample(data,now){
     if(!ready)return;
-    const result=gate.read(data,now,prefs());
+    const head=usesHead(method.value);
+    lastYaw=data?.yaw;
+    const yaw=head?center.angle(lastYaw,now):null;
+    const calibrating=head&&data&&yaw===null;
+    const result=gate.read(head&&data?{...data,yaw}:data,now,prefs());
     const {state,kind,side,direction,progress}=result;
     dialog.classList.toggle('detected',!!data);
     const time=performance.now();
+    const restore=head?'正面に戻してください':'一度表情を戻してください';
     if(!reader.hidden){
       if(state==='turn')turn(direction);
-      else if(time>=noticeUntil)label('faceLive',!data?'顔を確認中':state==='center'?'一度表情を戻してください':state==='hold'?(direction>0?'次へ →':'← 前へ'):'顔で譜めくり');
+      else if(time>=noticeUntil)label('faceLive',!data?'顔を確認中':calibrating?'正面を向いてください':state==='center'?restore:state==='hold'?(direction>0?'次へ →':'← 前へ'):'顔で譜めくり');
       return;
     }
-    label('faceStatus',data?'顔を検出':'顔を確認中');
+    align.hidden=!head;
+    align.disabled=!Number.isFinite(lastYaw)||Math.abs(lastYaw)>25;
+    const angle=Math.round(Math.abs(yaw));
+    label('faceStatus',!data?'顔を確認中':!head?'顔を検出':calibrating?'正面を確認中':
+      angle<=2?'正面 0°':(yaw>0?'右 ':'左 ')+angle+'°');
     if(time<trialUntil&&data)return;
-    const move=kind==='eyes'?(side>0?'右目のウィンク':'左目のウィンク'):(side>0?'口を右へ':'口を左へ');
+    const move=kind==='head'?(side>0?'顔を右へ':'顔を左へ'):kind==='eyes'?(side>0?'右目のウィンク':'左目のウィンク'):(side>0?'口を右へ':'口を左へ');
     const action=direction>0?'次へ':'前へ';
-    const text=state==='lost'?'顔全体をカメラに映してください':state==='center'?'両目を開け、口を中央に戻してください':
+    const text=calibrating?'正面を向いて少しお待ちください':state==='lost'?'顔全体をカメラに映してください':state==='center'?restore:
       state==='ready'?'操作を試してください':state==='delay'?'次の操作までお待ちください':
       move+(state==='turn'?' ✓　':' … ')+action;
     label('faceResult',text);

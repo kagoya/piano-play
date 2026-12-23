@@ -104,6 +104,10 @@ body.horizontal #faceQuick{display:none}
 #faceStatus:before,#faceSettings i{content:"";display:block;background:#afbbb5;border-radius:50%;width:8px;height:8px}
 .camera-on #faceStatus:before,#faceSettings i{background:#e0a34e}
 .detected #faceStatus:before,.detected #faceSettings i{background:#7bde9e}
+#faceStatus{font-variant-numeric:tabular-nums}
+#faceCenter{position:absolute;right:6px;bottom:3px;color:#fff;background:#142c28dc;border:1px solid #ffffff70;border-radius:10px;font-size:12px;padding:0 10px}
+#faceCenter:disabled{opacity:.65}
+.reading #faceCenter{display:none}
 .face-trial{display:grid;grid-template-columns:1fr 1fr;text-align:center;margin-top:12px;gap:8px;font-size:13px}
 .face-trial span{border-radius:7px;background:#f0f3ed;color:#53675d;padding:7px}
 [data-side=left] #faceLeft,[data-side=right] #faceRight{background:#22654b;color:#fff}
