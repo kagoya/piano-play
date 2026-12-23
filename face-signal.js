@@ -1,6 +1,6 @@
 // Angles and expressions are relative to the player, not the mirrored preview.
 export const usesHead=mode=>mode==='head'||mode==='all';
-export const headTarget=easy=>easy?15:20;
+export const headTarget=easy=>easy?10:15;
 // Leave a neutral zone well inside the turn threshold for rearming.
 const headCentered=(yaw,easy)=>Math.abs(yaw)<=headTarget(easy)/2;
 

@@ -86,7 +86,7 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
     dialog.scrollTop=0;
   }
   function close(){
-    if(lastLayout)onClose?.(index()===total()-1);
+    if(lastLayout)onClose?.(atEnd());
     stop();settings();
     marker.hidden=true;
     reader.classList.remove('reading-lower');
@@ -132,6 +132,7 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
   const stepping=()=>byRow&&visit>=0&&!!rowAt(visit);
   const total=()=>stepping()?visits().length:lastLayout==='split'?Math.ceil(visits().length/size):images.length;
   const index=()=>stepping()?visit:lastLayout==='split'?Math.floor(visit/size):page;
+  const atEnd=()=>index()>=total()-1;
   function markRow(){
     if(reader.hidden)return;
     const row=rowAt(visit),useSplit=lastLayout==='split';
@@ -202,7 +203,18 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
     markRow();
     label('facePage',(index()+1)+' / '+total());
     el('facePrev').disabled=index()===0;
-    el('faceNext').disabled=index()>=total()-1;
+    el('faceNext').disabled=atEnd();
+  }
+  function returnToBeginning(){
+    if(!ready||reader.hidden)return;
+    page=0;visit=0;
+    // Keep the camera alignment and the delay after a recognized gesture.
+    // A held turn must not advance the first row of the next pass.
+    gate.release();
+    clearTimeout(navTimer);
+    el('faceNav').hidden=true;
+    render();
+    announce('最初に戻りました');
   }
   function turn(direction){
     const next=index()+direction;
@@ -231,8 +243,15 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
     const time=performance.now();
     const restore=head?'正面に戻してください':'一度表情を戻してください';
     if(!reader.hidden){
-      if(state==='turn')turn(direction);
-      else if(time>=noticeUntil)label('faceLive',!data?'顔を確認中':calibrating?'正面を向いてください':state==='center'?restore:state==='hold'?(direction>0?'次へ →':'← 前へ'):'顔で譜めくり');
+      if(state==='turn'){
+        if(direction>0&&atEnd())returnToBeginning();
+        else turn(direction);
+      }else if(time>=noticeUntil){
+        const last=atEnd();
+        const action=direction<0?'前へ':last?'最初へ':'次へ';
+        label('faceLive',!data?'顔を確認中':calibrating?'正面を向いてください':state==='center'?restore:
+          state==='hold'?(side>0?action+' →':'← '+action):last?'次で最初へ':'顔で譜めくり');
+      }
       return;
     }
     align.hidden=!head;
@@ -295,17 +314,7 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
     el('faceSettings').focus({preventScroll:true});
   }
   start.addEventListener('click',startReading);
-  el('faceBeginning').addEventListener('click',()=>{
-    if(!ready||reader.hidden)return;
-    // Keep the stream and its camera alignment. A held gesture must be
-    // released before it can move the new first row.
-    page=0;visit=0;
-    gate.reset();
-    clearTimeout(navTimer);
-    el('faceNav').hidden=true;
-    render();
-    announce('最初に戻りました');
-  });
+  el('faceBeginning').addEventListener('click',returnToBeginning);
   for(const id of ['faceOpen','faceQuick'])el(id).addEventListener('click',open);
   for(const id of ['faceClose','faceEnd'])el(id).addEventListener('click',close);
   for(const id of ['faceSettings','faceEdit'])el(id).addEventListener('click',settings);
