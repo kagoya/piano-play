@@ -1,7 +1,7 @@
 // Recorded grand piano. Practice speed changes the musical clock, not pitch.
 import { PianoSamples } from './piano-samples.js';
 import { countInPlan } from './count-in.js';
-import { beatTrack, metronomeBuffers } from './metronome.js';
+import { beatTrack, metronomeBuffers, StandaloneMetronome } from './metronome.js';
 import { MicrophonePractice,practiceTargets } from './mic-wait.js';
 export const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 export function lowerBound(notes, value) {
@@ -25,11 +25,14 @@ export class PianoPlayer extends EventTarget {
     this.playing = false; this.base = 0; this.anchor = 0; this.voices = new Set(); this.volume = .7; this.muted = [false, false]; this.generation = 0;
     this.samples = new PianoSamples();
     this.countInBars=0;this.countPlan=null;this.measureTiming=[];this.measureVisits=[];
+    this.tone='bell';this.clickVolume=.72;
+    this.standalone=new StandaloneMetronome(()=>this.signal('pulsechange'));
     this.metronome=false;this.beats=[];this.beatCursor=0;
     this.waitMode=false;this.waitPractice=new MicrophonePractice(this);this.testing=false;
   }
   signal(type) { this.dispatchEvent(new Event(type)); }
   load(data,measureTiming=[],practiceNotes=data.notes) {
+    this.standalone.stop();
     this.practiceNotes=practiceNotes;
     this.pause(); this.notes = data.notes; this.duration = data.duration; this.base = 0; this.a = 0; this.b = this.duration; this.mode = 'off'; this.measureTiming=measureTiming;this.measureVisits=data.tracking?.measures||[];this.initialTempo=data.tempo||120;
     this.beats=beatTrack(this.measureVisits,measureTiming,this.duration,this.initialTempo);
@@ -54,6 +57,17 @@ export class PianoPlayer extends EventTarget {
   setCountIn(bars) {
     const counting=!!this.countInState;this.countInBars=[1,2].includes(Number(bars))?Number(bars):0;
     if(counting)this.reanchor(this.position);else this.signal('change');
+  }
+  async startStandalone(options){
+    if(this.standalone.active)return;
+    // No sample loading, camera request, microphone or transport advance.
+    this.pause();
+    this.ensureAudio();
+    await this.standalone.start(this.ctx,this.clickBus,options);
+  }
+  setClickVolume(value){
+    this.clickVolume=clamp(value,0,1);
+    if(this.clickBus)this.clickBus.gain.setTargetAtTime(this.clickVolume*.63,this.ctx.currentTime,.012);
   }
   setMetronome(on){
     this.metronome=!!on;
@@ -90,18 +104,9 @@ export class PianoPlayer extends EventTarget {
     this.prepareCycle(this.base,this.anchor);this.schedule();
   }
   countClick(when,accent,beat=false) {
-    let buffers;
-    if(this.metronome){
-      const key=this.waitMode?'practice':'playback';
-      buffers=this.strikes[key]??=metronomeBuffers(this.ctx,this.waitMode);
-    }else{
-      buffers=this.clickBuffers??=[false,true].map(strong=>{
-        const buffer=this.ctx.createBuffer(1,Math.ceil(this.ctx.sampleRate*.045),this.ctx.sampleRate),data=buffer.getChannelData(0);
-        for(let i=0;i<data.length;i++){const t=i/this.ctx.sampleRate;data[i]=Math.sin(2*Math.PI*(strong?1500:1050)*t)*Math.exp(-t*130)*(strong?.65:.42)*Math.min(1,t/.001);}
-        return buffer;
-      });
-    }
-    const source=this.ctx.createBufferSource();source.buffer=buffers[accent?1:0];source.connect(this.master);
+    const key=this.tone+(this.waitMode?'Practice':'Play');
+    const buffers=this.strikes[key]??=metronomeBuffers(this.ctx,this.waitMode,this.tone);
+    const source=this.ctx.createBufferSource();source.buffer=buffers[accent?1:0];source.connect(this.clickBus||this.master);
     const voice={source,beat};this.voices.add(voice);source.onended=()=>{this.voices.delete(voice);source.disconnect();};source.start(when);
   }
   ensureAudio() {
@@ -109,20 +114,26 @@ export class PianoPlayer extends EventTarget {
     const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
     if (!AC) throw new Error('このブラウザでは音声再生に対応していません。Safariの最新版でお試しください。');
     this.ctx = new AC({ latencyHint: 'interactive' });
-    this.strikes={};this.clickBuffers=null;
+    this.strikes={};
     const compressor = this.ctx.createDynamicsCompressor(); compressor.threshold.value = -15; compressor.knee.value = 18; compressor.ratio.value = 4; compressor.attack.value = .008; compressor.release.value = .18; compressor.connect(this.ctx.destination);
     this.master = this.ctx.createGain(); this.master.gain.value = this.volume * .6; this.master.connect(compressor);
+    this.clickBus=this.ctx.createGain();this.clickBus.gain.value=this.clickVolume*.63;this.clickBus.connect(compressor);
     this.hands = [this.ctx.createGain(), this.ctx.createGain()];
     this.hands.forEach((g, i) => { g.gain.value = this.muted[i] ? 0 : 1; g.connect(this.master); });
     const ctx=this.ctx;
     ctx.addEventListener('statechange', () => {
-      if (ctx!==this.ctx||(!this.playing&&!this.testing)||!['suspended','interrupted','closed'].includes(ctx.state))return;
+      if(ctx!==this.ctx||!['suspended','interrupted','closed'].includes(ctx.state))return;
+      if(this.standalone.source){
+        this.standalone.stop();this.signal('pulseinterrupted');return;
+      }
+      if(!this.playing&&!this.testing)return;
       if(this.waitMode)this.micFailed('マイク入力が中断されました。もう一度開始してください。');
       else{this.pause();this.signal('interrupted');}
     });
   }
   discardAudio(){
-    const old=this.ctx;this.ctx=null;this.master=null;this.hands=null;this.clickBuffers=null;
+    this.standalone.stop();
+    const old=this.ctx;this.ctx=null;this.master=null;this.hands=null;this.clickBus=null;
     if(old&&old.state!=='closed')old.close?.()?.catch(()=>{});
   }
   micFailed(message){
@@ -152,6 +163,7 @@ export class PianoPlayer extends EventTarget {
   }
   async testMic(standard=false){
     if(this.playing||this.testing||!this.waitMode||this.waitPractice.pending)return;
+    this.standalone.stop();
     this.ensureAudio();const gen=++this.generation;
     if(!await this.connectMic(gen,standard)||gen!==this.generation)return;
     this.testing=true;this.waitPractice.status='マイクテスト中';
@@ -172,6 +184,7 @@ export class PianoPlayer extends EventTarget {
   async play(standard=false) {
     if (this.playing || !this.notes.length || this.waitPractice.pending) return;
     if(this.waitMode&&!practiceTargets(this.practiceNotes,this.waitPractice.hand).length)throw Error('選んだ手の音符がありません。練習する手を変更してください。');
+    this.standalone.stop();
     this.ensureAudio(); const gen = ++this.generation;
     if(this.waitMode){
       if(this.testing){

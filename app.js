@@ -6,6 +6,7 @@ import { beatPattern, readMeasureTiming } from './count-in.js';
 import { ScoreOnlyMode } from './score-mode.js';
 import { HorizontalScore } from './horizontal.js';
 import { SplitScore } from './split-score.js';
+import { setupPulseControls } from './pulse-controls.js';
 import { setupFaceReader } from './face-reader.js';
 import { NoteFeedback, writtenNotes, practiceNotes } from './note-feedback.js';
 import {noteName} from './mic-wait.js';
@@ -108,6 +109,7 @@ let songs = [], selected = null, starFilter = 0, onlyFavorites = false, favorite
 $('countIn').value=String(store.get('countIn',0));if($('countIn').selectedIndex<0)$('countIn').value='0';
 player.setCountIn(Number($('countIn').value));
 $('countIn').addEventListener('change',()=>{player.setCountIn(Number($('countIn').value));store.set('countIn',Number($('countIn').value));});
+const pulseControls=setupPulseControls({player,store,toast});
 const metronomeButtons=[$('metronome'),$('scoreOnlyMetronome')];
 function setMetronome(on){
   player.setMetronome(on);
@@ -196,6 +198,7 @@ async function selectSong(song) {
   scoreMode.exit();feedback.clear();horizontal.load([],[]);split.clear();
   $('horizontalStart').disabled=true;
   $('faceOpen').disabled=$('faceQuick').disabled=true;
+  player.standalone.stop();pulseControls.reset();
   const id = ++requestId; ready = false; player.pause(); annotations.clear(); follower.clear(); selected = song; store.set('lastSong', song.id); showLibrary(false); renderList(); updateFavorite();
   $('play').disabled = true; $('status').textContent = '読み込み中'; $('songTitle').textContent = song.title; $('songNumber').textContent = `${scoreNumber(song)} / MY PIANO COLLECTION`;
   $('reviewNotice').hidden=!['pending','inferred'].includes(song.reviewStatus);
@@ -243,7 +246,7 @@ async function selectSong(song) {
     horizontal.load(follower.measures,annotations.pages);
     const targets=practiceNotes(data.notes,follower.measures,written);
     feedback.load(targets,written);
-    player.load(data,measureTiming,targets);player.setCountIn(measureTiming.length?Number($('countIn').value):0); player.setRate(Number($('speed').value)); ready=true; $('play').disabled=false; $('status').textContent='再生できます'; updateTransport();
+    player.load(data,measureTiming,targets);player.setCountIn(measureTiming.length?Number($('countIn').value):0); player.setRate(Number($('speed').value)); ready=true; pulseControls.refresh(); $('play').disabled=false; $('status').textContent='再生できます'; updateTransport();
   } catch(e) { if(id===requestId){$('status').textContent='読み込み失敗';toast(e.message);} }
 }
 const levelBars=document.querySelectorAll('.level-bar');
@@ -514,7 +517,7 @@ player.addEventListener('tick',()=>{
 player.addEventListener('interrupted', () => toast('再生を一時停止しました。続けるには「再生」を押してください。'));
 // The home-screen app can return with an unresponsive audio session.
 // Recreate it on the next explicit tap, never reopen a background mic.
-function leavePage(){player.pause();player.discardAudio();}
+function leavePage(){player.pause();player.discardAudio();if($('pulseDialog').open)$('pulseDialog').close();}
 document.addEventListener('visibilitychange', () => { if (document.hidden) leavePage(); }); window.addEventListener('pagehide', leavePage);
 document.addEventListener('keydown', e => { if (e.code === 'Space' && !/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement.tagName) && !document.querySelector('dialog[open]')) { e.preventDefault(); $('play').click(); } if (e.key === 'Escape') showLibrary(false); });
 let offlineShellReady = false;
@@ -541,15 +544,15 @@ const prepareShell=(async()=>{
     if (!existing?.active || existing.active.scriptURL!==new URL('./sw.js',import.meta.url).href) await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
     else existing.update().catch(()=>{});
     await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),120000))]);
-    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v44');
-    for(const file of ['index.html','app.js','library.js','player.js', 'metronome.js','mic-wait.js','mic-staff.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','measure-tap.js','annotations.js','horizontal.js','split-score.js','note-feedback.js','face-signal.js','face-camera.js','face-reader.js','face-worker.js','mp-vision.js','mp-wasm.js','mp-vision.wasm','face_landmarker.task','MEDIAPIPE_LICENSE.txt','MEDIAPIPE_NOTICE.txt','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリ・音源・顔認識用のファイルが不足しています。オンラインで開き直してください。');
+    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v45');
+    for(const file of ['index.html','app.js','library.js','player.js', 'metronome.js','pulse-controls.js','metronome-samples.js','mic-wait.js','mic-staff.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','measure-tap.js','annotations.js','horizontal.js','split-score.js','note-feedback.js','face-signal.js','face-camera.js','face-reader.js','face-worker.js','mp-vision.js','mp-wasm.js','mp-vision.wasm','face_landmarker.task','MEDIAPIPE_LICENSE.txt','MEDIAPIPE_NOTICE.txt','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリ・音源・顔認識用のファイルが不足しています。オンラインで開き直してください。');
     offlineShellReady=true;const info=await metadata();if(info)$('storageState').textContent=`${info.songs.length}曲 保存済み · PCなしで使えます`;
     $('offlineHint').textContent='アプリ本体の保存は完了しています。保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';
   }catch(e){$('offlineHint').textContent=e.message;$('storageState').textContent='オフライン準備が未完了です';}
 })();
 $('libraryFile').addEventListener('change',async()=>{
   const file=$('libraryFile').files[0];if(!file)return;
-  player.pause();$('chooseLibrary').disabled=true;$('closeStorage').disabled=true;$('importProgress').hidden=false;$('importStatus').textContent='ファイルを確認しています…';
+  player.standalone.stop();player.pause();$('chooseLibrary').disabled=true;$('closeStorage').disabled=true;$('importProgress').hidden=false;$('importStatus').textContent='ファイルを確認しています…';
   try{
     const info=await importLibrary(file,(n,total)=>{$('importProgress').max=total;$('importProgress').value=n;$('importStatus').textContent=`保存の準備 ${n} / ${total}`;});
     await prepareShell;

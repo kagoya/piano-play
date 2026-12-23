@@ -99,6 +99,7 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
     dialog.scrollTop=0;
   }
   function close(){
+    if(dialog.open)player.standalone.stop();
     if(lastLayout)onClose?.(atEnd());
     stop();settings();
     marker.hidden=true;
@@ -106,7 +107,10 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
     paper.replaceChildren();
     for(const slot of halves.children){slot.replaceChildren();delete slot.dataset.group;}
     images=[];lastLayout=null;
-    if(dialog.open)dialog.close();
+    if(dialog.open){
+      if(el('pulseDialog').open)el('pulseDialog').close();
+      dialog.close();
+    }
   }
   function open(){
     if(dialog.open)return;
@@ -266,6 +270,7 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
   }
   function sample(data,now){
     if(!ready)return;
+    if(el('pulseDialog').open){gate.release();return;}
     const head=usesHead(method.value);
     lastYaw=data?.yaw;
     const yaw=head?center.angle(lastYaw,now):null;
@@ -395,7 +400,7 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
     }
   });
   dialog.addEventListener('cancel',e=>{e.preventDefault();close();});
-  dialog.addEventListener('close',()=>{if(camera&&!dialog.open)close();});
+  dialog.addEventListener('close',()=>{if(camera&&!dialog.open){player.standalone.stop();close();}});
   window.addEventListener('resize',()=>{if(!reader.hidden)render();});
   window.addEventListener('pagehide',close);
   document.addEventListener('visibilitychange',()=>{if(document.hidden&&dialog.open)close();});

@@ -103,7 +103,7 @@ body.horizontal #faceQuick{display:none}
 .face-head,.face-footer,.face-footer>div,.face-options label,.face-top,#faceNav{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .face-head h2{font-size:21px;letter-spacing:.04em;margin:0}
 .face-head{margin-bottom:14px}
-.face-head button{background:#f2f4ef;border-radius:50%;width:44px}
+.face-head>button{background:#f2f4ef;border-radius:50%;width:44px}
 .face-body{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:24px}
 .face-preview{position:relative;display:grid;place-items:center;overflow:hidden;border-radius:14px;aspect-ratio:4/3;background:#203831;color:#b1cebe}
 .face-preview svg{width:27%;height:auto}
@@ -411,3 +411,110 @@ button.metronome b{font-size:11px;min-width:2.2em;letter-spacing:.02em}
   #openIntro{margin-left:-4px}
   #introText{font-size:16px;line-height:1.85}
 }
+
+/* Keep an independent start/stop switch in reach, even with the camera on. */
+.pulse-strip,.pulse-heading,[data-pulse],.pulse-toggle,.pulse-config,.pulse-pace,.pulse-meter,.pulse-meter label,#pulseDots{display:flex;align-items:center}
+.pulse-strip{flex-wrap:wrap;gap:9px 13px;border-top:1px solid var(--line);padding:11px 0}
+.pulse-heading{font-size:14px;font-weight:600;gap:6px}
+[data-pulse]{gap:3px;white-space:nowrap;font-size:14px;font-variant-numeric:tabular-nums}
+[data-pulse] button,.score-only-controls [data-pulse] button,#faceReader .face-top [data-pulse] button{
+  display:inline-flex;align-items:center;justify-content:center;min-height:44px;gap:7px;
+  font-size:13px;font-weight:600;background:#f5eee2;color:#5d3c24;padding:7px 12px;border-radius:5px 10px 10px 5px;
+  touch-action:manipulation
+}
+[data-pulse] button.pulse-toggle,.score-only-controls [data-pulse] button.pulse-toggle,#faceReader .face-top [data-pulse] button.pulse-toggle{border-radius:10px 5px 5px 10px;background:#efe2cd}
+[data-pulse] button.pulse-toggle[aria-pressed=true],.score-only-controls [data-pulse] button.pulse-toggle[aria-pressed=true],#faceReader .face-top [data-pulse] button.pulse-toggle[aria-pressed=true],#pulseStart[aria-pressed=true]{color:white;background:#884226}
+[data-pulse] button:active,#pulseDialog button:active{filter:brightness(.91)}
+.pulse-symbol{font-size:12px}
+.pulse-count{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#ffffff29;font-weight:700}
+.pulse-count.downbeat{background:#fff0c6;color:#57341c}
+.pulse-config small{font-size:10px;letter-spacing:.02em}
+.score-only-controls .pulse-config small{color:inherit;font-size:10px;width:auto}
+.pulse-config b{font-weight:650;font-size:15px}
+#metronome{margin-left:auto}
+[data-pulse=empty]{justify-content:center;margin:22px auto 0}
+[data-pulse=camera]{margin-left:auto}
+.pulse-toggle .tiny-metro{display:none}
+[data-pulse=reader]{pointer-events:auto}
+#faceReader .face-top [data-pulse] button{min-width:0;padding:6px 9px;min-height:40px}
+#faceReader .face-actions{align-items:center}
+#faceReader .face-top{gap:5px;grid-template-columns:minmax(0,1fr) auto minmax(max-content,1fr)}
+#faceSettings{min-width:0;overflow:hidden}
+#faceLive{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#pulseDialog{width:min(410px,calc(100vw - 26px));max-width:none;max-height:94dvh;overscroll-behavior:contain;padding:20px 24px 22px;border-radius:20px;background:#fffdfa;color:#46372c;box-shadow:0 12px 64px #33221033}
+#pulseDialog::backdrop{background:#291c124d}
+#pulseDialog .dialog-head{margin:0 0 11px}
+#pulseTitle{font-size:19px;margin:0}
+#pulseDialog button,#pulseDialog select{min-height:44px;touch-action:manipulation}
+#pulseDone{font-size:25px;width:44px;border-radius:50%;background:#f4f0ea}
+.pulse-tempo{background:#f7f2e9;border-radius:15px;padding:16px}
+.pulse-pace{justify-content:space-between}
+.pulse-pace button{height:46px;width:46px;background:white;border:1px solid #e7dccd;border-radius:50%;font-size:23px}
+.pulse-pace label{display:flex;align-items:baseline;gap:5px;font-size:12px;font-weight:600}
+#pulseBpm{border:none;border-bottom:1px solid #d0c1ae;text-align:center;background:transparent;color:inherit;font-size:clamp(27px,7.6vw,36px);font-weight:600;width:3em;padding:0;appearance:textfield;font-variant-numeric:tabular-nums}
+#pulseBpm::-webkit-inner-spin-button,#pulseBpm::-webkit-outer-spin-button{-webkit-appearance:none}
+#pulseDialog input[type=range]{display:block;width:100%;min-width:70px;height:36px;padding:0;margin:0;accent-color:#89502c}
+#pulseDialog #pulseRange{margin:6px 0}
+.pulse-meter,.pulse-meter label{gap:8px;font-size:13px;white-space:nowrap}
+.pulse-meter{justify-content:space-between;flex-wrap:wrap}
+#pulseDialog select{background:white;color:inherit;font-size:15px;padding:6px 9px;border:1px solid #d7cab9;border-radius:9px}
+#pulseReset{font-weight:600;color:#825235;padding:4px 2px;border-bottom:1px solid #baa68a}
+#pulseDots{gap:8px;justify-content:center;min-height:15px;margin:14px 0 0}
+#pulseDots i{height:11px;width:11px;border-radius:50%;background:#dbcebc}
+#pulseDots.accented i:first-child{outline:1.5px solid #a1714b;outline-offset:2px}
+#pulseDots i.lit{background:#894022}
+.pulse-style{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:8px 20px;margin:16px 4px 4px;font-size:14px}
+#pulseHint{font-size:12px;color:#766452;line-height:1.6;margin:5px 2px 14px}
+#pulseStart{width:100%;border-radius:11px;padding:13px 8px;background:#58402a;color:white;font-size:15px;font-weight:600}
+@media(max-width:850px){
+  #faceReader .face-top [data-pulse] button{font-size:12px;gap:4px;padding:5px 7px}
+  [data-pulse=reader] small{display:none}
+}
+@media(max-width:690px){
+  #faceReader .face-top{grid-template-columns:minmax(0,1fr) auto auto}
+  #faceReader .face-top [data-pulse] button{padding:4px 7px}
+  [data-pulse=reader] .pulse-text,[data-pulse=reader] .pulse-config svg{display:none}
+  [data-pulse=reader] .pulse-toggle[aria-pressed=false] .tiny-metro{display:block;width:18px;height:18px}
+  [data-pulse=reader] .pulse-toggle[aria-pressed=false] .pulse-symbol{display:none}
+  #faceReader .face-top [data-pulse] button.pulse-toggle{min-width:39px}
+  #faceReader .face-top [data-pulse] button.pulse-config{min-width:40px}
+  #faceSettings i{flex:none}
+}
+@media(max-width:560px){
+  .pulse-strip{gap:7px}
+  .pulse-heading{font-size:12px}
+  .pulse-heading svg{display:none}
+  .pulse-strip [data-pulse]{order:3;width:100%}
+  .pulse-strip [data-pulse] button{flex:1}
+  #faceDialog .face-head{gap:5px;flex-wrap:wrap}
+  #faceDialog .face-head h2{font-size:16px}
+  [data-pulse=camera] .pulse-config small{display:none}
+  [data-pulse=camera] button{padding:5px 8px;gap:5px;font-size:12px}
+  #faceDialog .face-head [data-pulse=camera]{order:3;margin:0;width:100%}
+  [data-pulse=camera] button{flex:1}
+  #pulseDialog{padding:14px}
+  .pulse-tempo{padding:12px}
+}
+@media(max-width:460px){
+  #faceReader .face-top button{padding-inline:5px}
+  #faceReader .face-actions,#faceReader .face-top{gap:2px}
+  #faceReader .face-top #faceUnit button{font-size:11px;padding-inline:4px}
+  #faceSettings{padding:0 3px}
+  #faceSettings i{margin-left:3px}
+  #faceReader .pulse-count{display:none}
+  [data-pulse=reader] .pulse-symbol{font-size:15px}
+}
+@media(orientation:landscape) and (max-height:550px){
+  .horizontal [data-pulse=score] small{display:none}
+  .score-only-controls [data-pulse] button{padding:5px 9px;min-width:42px}
+  #pulseDialog{width:min(700px,96vw);padding:11px 18px;display:none}
+  #pulseDialog[open]{display:grid;grid-template-columns:1.15fr 1fr;gap:6px 18px;align-items:center}
+  #pulseDialog .dialog-head{grid-column:1/-1;margin:0}
+  .pulse-tempo{grid-row:2/5;padding:10px}
+  .pulse-style{margin:0;gap:6px}
+  #pulseHint{margin:0}
+  #pulseDots{margin-top:7px}
+  .pulse-meter{gap:3px}
+  #pulseReset,.pulse-meter label{font-size:12px}
+}
+
