@@ -5,9 +5,20 @@ import { visitAt } from './follow.js';
 const el=id=>document.getElementById(id);
 function label(id,text){if(el(id).textContent!==text)el(id).textContent=text;}
 
+// Both the full page image and the row SVG are centered with their native
+// aspect ratio. Do not include the empty space above or beside the music.
+function fittedBox(node,width,height){
+  const box=node.getBoundingClientRect();
+  const scale=Math.min(box.width/width,box.height/height);
+  const w=width*scale,h=height*scale;
+  return {x:box.left+(box.width-w)/2,y:box.top+(box.height-h)/2,w,h};
+}
+
 // This reader owns only the displayed position. It never seeks or restarts audio.
 export function setupFaceReader({player,follower,annotations,split,store}){
   const dialog=el('faceDialog'),reader=el('faceReader'),paper=el('facePaper'),halves=el('faceHalves');
+  const marker=el('faceRowMarker'),one=el('faceOne'),groupButton=el('faceGroup');
+  let byRow=store.get('faceByRow',false)===true;
   const layout=el('faceLayout'),method=el('faceMethod'),hold=el('faceHold');
   const easy=el('faceEasy'),reverse=el('faceReverse'),power=el('facePower'),start=el('faceStart');
   const gate=new FaceSignal(),center=new HeadCenter(),align=el('faceCenter');
@@ -76,6 +87,8 @@ export function setupFaceReader({player,follower,annotations,split,store}){
   }
   function close(){
     stop();settings();
+    marker.hidden=true;
+    reader.classList.remove('reading-lower');
     paper.replaceChildren();
     for(const slot of halves.children){slot.replaceChildren();delete slot.dataset.group;}
     images=[];lastLayout=null;
@@ -111,15 +124,52 @@ export function setupFaceReader({player,follower,annotations,split,store}){
     noticeUntil=performance.now()+1250;
     label('faceLive',text);
   }
-  const total=()=>lastLayout==='split'?Math.ceil(split.visits.length/size):images.length;
-  const index=()=>lastLayout==='split'?Math.floor(visit/size):page;
+  const visits=()=>split.visits||follower.visits||[];
+  const rows=()=>split.rows||follower.rows;
+  const rowAt=i=>rows()[visits()[i]?.row];
+  const firstOnPage=()=>visits().findIndex(v=>rows()[v.row]?.page===page+1);
+  const stepping=()=>byRow&&visit>=0&&!!rowAt(visit);
+  const total=()=>stepping()?visits().length:lastLayout==='split'?Math.ceil(visits().length/size):images.length;
+  const index=()=>stepping()?visit:lastLayout==='split'?Math.floor(visit/size):page;
+  function markRow(){
+    if(reader.hidden)return;
+    const row=rowAt(visit),useSplit=lastLayout==='split';
+    const node=useSplit?halves.querySelector('[data-visit="'+visit+'"]'):paper.firstElementChild;
+    if(!node||!row||(!useSplit&&(row.page!==page+1||!node.naturalWidth))){
+      marker.hidden=true;
+      reader.classList.remove('reading-lower');
+      return;
+    }
+    const area=reader.getBoundingClientRect();
+    let rect;
+    if(useSplit){
+      const view=node.viewBox.baseVal;
+      rect=fittedBox(node,view.width,view.height);
+      // Reserve space outside the SVG so no notes lie under the border.
+      rect.x-=9;rect.w+=18;rect.y-=4;rect.h+=8;
+    }else{
+      rect=fittedBox(node,node.naturalWidth,node.naturalHeight);
+      const top=row.view?(row.first-row.view.y)/row.view.h:row.top;
+      const bottom=row.view?(row.last-row.view.y)/row.view.h:row.bottom;
+      const start=Math.max(0,top-.004);
+      rect.y+=start*rect.h;
+      rect.h*=Math.min(1,bottom+.004)-start;
+    }
+    marker.classList.toggle('on-page',!useSplit);
+    Object.assign(marker.style,{left:rect.x-area.left+'px',top:rect.y-area.top+'px',
+      width:rect.w+'px',height:rect.h+'px'});
+    marker.hidden=false;
+    reader.classList.toggle('reading-lower',rect.y+rect.h/2>area.top+area.height/2);
+  }
   function render(){
     const useSplit=lastLayout==='split';
     paper.hidden=useSplit;halves.hidden=!useSplit;
     if(useSplit){
       size=innerHeight>innerWidth?2:1;
       halves.style.setProperty('--rows-per-half',size);
-      const here=index(),other=here+1<total()?here+1:here-1;
+      // A row step inside a half only moves the marker. Turn the other half
+      // once the player reaches the first row of the next group.
+      const here=Math.floor(visit/size),other=(here+1)*size<visits().length?here+1:here-1;
       for(const [i,slot] of [...halves.children].entries()){
         const active=here%2===i,group=active?here:other;
         slot.classList.toggle('is-reading',active);
@@ -134,15 +184,21 @@ export function setupFaceReader({player,follower,annotations,split,store}){
       }
     }else{
       const image=images[page];
-      if(image){
+      if(image&&paper.firstElementChild?.src!==image.src){
         const copy=new Image();
         copy.alt=image.alt;
+        copy.addEventListener('load',()=>{if(copy===paper.firstElementChild&&lastLayout==='page')markRow();},{once:true});
         copy.src=image.src;
         paper.replaceChildren(copy);
         // Decode adjacent pages before the next gesture.
         for(const next of [images[page+1],images[page-1]])if(next)next.loading='eager';
       }
     }
+    el('faceUnit').hidden=!rowAt(visit)||(useSplit&&size===1);
+    one.setAttribute('aria-pressed',String(byRow));
+    groupButton.setAttribute('aria-pressed',String(!byRow));
+    label('faceGroup',useSplit?'2段ずつ':'ページごと');
+    markRow();
     label('facePage',(index()+1)+' / '+total());
     el('facePrev').disabled=index()===0;
     el('faceNext').disabled=index()>=total()-1;
@@ -152,8 +208,13 @@ export function setupFaceReader({player,follower,annotations,split,store}){
     if(next<0||next>=total()){
       announce(next<0?'最初の譜面です':'最後の譜面です');return;
     }
-    if(lastLayout==='split')visit=next*size;
-    else page=next;
+    if(stepping()||lastLayout==='split'){
+      visit=next*(stepping()?1:size);
+      page=rowAt(visit).page-1;
+    }else{
+      page=next;
+      visit=firstOnPage();
+    }
     render();
     announce((direction>0?'次へ　':'前へ　')+(next+1)+' / '+total());
   }
@@ -208,17 +269,21 @@ export function setupFaceReader({player,follower,annotations,split,store}){
   });
   start.addEventListener('click',()=>{
     if(!ready)return;
-    if(layout.value==='split'){
-      try{split.prepare(annotations.pages);}catch(e){label('faceResult',e.message);return;}
-      if(lastLayout==='page'||visit===null){
-        const i=split.visits.findIndex(v=>split.rows[v.row].page===page+1);
-        visit=Math.max(0,i);
+    if(follower.measures.length&&annotations.pages.length){
+      try{split.prepare(annotations.pages);}catch(e){
+        if(layout.value==='split'){label('faceResult',e.message);return;}
       }
+    }
+    if(!rowAt(visit)||rowAt(visit).page!==page+1)visit=firstOnPage();
+    if(layout.value==='split'){
+      if(!split.visits?.length){label('faceResult','この曲は「1ページ」で開いてください。');return;}
+      if(visit<0)visit=0;
       halves.classList.toggle('no-fingers',!annotations.fingers);
       halves.classList.toggle('no-solfege',!annotations.solfege);
       halves.style.setProperty('--finger-ink',annotations.fingerColor);
       halves.style.setProperty('--solfege-ink',annotations.solfegeColor);
-    }else if(lastLayout==='split')page=split.rows[split.visits[visit].row].page-1;
+    }
+    if(rowAt(visit))page=rowAt(visit).page-1;
     lastLayout=layout.value;
     gate.reset();noticeUntil=0;
     label('faceLive','顔を確認中');
@@ -230,10 +295,16 @@ export function setupFaceReader({player,follower,annotations,split,store}){
   for(const id of ['faceOpen','faceQuick'])el(id).addEventListener('click',open);
   for(const id of ['faceClose','faceEnd'])el(id).addEventListener('click',close);
   for(const id of ['faceSettings','faceEdit'])el(id).addEventListener('click',settings);
+  for(const button of [one,groupButton])button.addEventListener('click',()=>{
+    byRow=button===one;
+    store.set('faceByRow',byRow);
+    gate.release();render();
+    announce(button===one?'1段ずつ進みます':lastLayout==='split'?'2段ずつ進みます':'ページごとに進みます');
+  });
   el('facePrev').addEventListener('click',()=>{turn(-1);showNav();});
   el('faceNext').addEventListener('click',()=>{turn(1);showNav();});
   reader.addEventListener('click',e=>{
-    if(e.target.closest('button,#faceNav'))return;
+    if(e.target.closest('button,#faceNav,#faceUnit'))return;
     const x=e.clientX/innerWidth;
     if(x<.24||x>.76)turn(x<.24?-1:1);
     else if(el('faceNav').hidden)showNav();
@@ -247,7 +318,7 @@ export function setupFaceReader({player,follower,annotations,split,store}){
   });
   dialog.addEventListener('cancel',e=>{e.preventDefault();close();});
   dialog.addEventListener('close',()=>{if(camera&&!dialog.open)close();});
-  window.addEventListener('resize',()=>{if(!reader.hidden&&lastLayout==='split')render();});
+  window.addEventListener('resize',()=>{if(!reader.hidden)render();});
   window.addEventListener('pagehide',close);
   document.addEventListener('visibilitychange',()=>{if(document.hidden&&dialog.open)close();});
 }

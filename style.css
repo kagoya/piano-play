@@ -142,21 +142,48 @@ body.horizontal #faceQuick{display:none}
 #facePaper,#faceHalves{position:absolute;top:var(--cap);left:env(safe-area-inset-left);right:env(safe-area-inset-right);bottom:max(6px,env(safe-area-inset-bottom))}
 #facePaper img{display:block;width:100%;height:100%;object-fit:contain;pointer-events:none}
 #faceHalves{display:grid;grid-template-rows:repeat(2,minmax(0,1fr))}
-#faceHalves .split-half{position:relative}
-#faceHalves .split-half:first-child{border-bottom:1px solid #c8d7cf}
-#faceHalves .is-reading:before{position:absolute;content:"";width:4px;top:12%;bottom:12%;left:4px;border-radius:4px;background:#2b8766}
+#faceHalves .split-half{position:relative;padding:6px 12px;gap:10px}
+#faceReader{--row-ink:#795332;--row-paper:#fffaf0;--ink:#47382c;isolation:isolate;background:white}
+#faceHalves .split-half:first-child{border-bottom:1px solid #ddd3c4}
+#faceRowMarker{
+  position:absolute;pointer-events:none;box-sizing:border-box;
+  border:3px solid var(--row-ink);border-left-width:9px;border-radius:11px;
+  background:var(--row-paper);mix-blend-mode:multiply
+}
+/* Full pages may have very little space between the words of adjacent rows.
+   Keep the solid ink in the margin, outside the notation. */
+#faceRowMarker.on-page{
+  border-width:0 0 0 7px;border-radius:4px
+}
+#faceUnit{display:flex;align-items:center;gap:2px;padding:3px;background:#f4eee3;border-radius:10px;pointer-events:auto}
+#faceUnit button{min-height:34px;border-radius:8px;padding:4px 14px;color:var(--ink);white-space:nowrap}
+#faceUnit button[aria-pressed=true]{background:var(--row-ink);color:#fff;font-weight:600}
+@media(max-width:560px){
+  #faceReader .face-top{gap:4px;left:4px;right:4px}
+  #faceReader .face-top button{font-size:12px;min-width:0;padding:4px 7px;white-space:nowrap}
+  #faceSettings{min-width:0;overflow:hidden}
+  #faceSettings i,#faceEnd,#faceUnit{flex:none}
+  #faceLive{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #faceRowMarker.on-page{border-left-width:4px}
+}
 #faceHalves .Fingering{fill:var(--finger-ink)}
 #faceHalves .Solfege{fill:var(--solfege-ink)}
 #faceHalves.no-fingers .Fingering,#faceHalves.no-solfege .Solfege{display:none}
 .face-top{position:absolute;top:env(safe-area-inset-top);left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));pointer-events:none}
+#faceReader .face-top{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}
+#faceSettings{justify-self:start;max-width:100%}
+#faceEnd{grid-column:3;justify-self:end}
+@media(max-width:560px){
+  #faceReader .face-top{grid-template-columns:minmax(0,1fr) auto auto}
+}
 .face-top button{display:flex;align-items:center;justify-content:center;gap:8px;min-width:60px;font-size:13px;padding:0 12px;pointer-events:auto}
 #faceSettings i{box-shadow:0 0 0 3px #edf4ef}
 #faceSettings{font-variant-numeric:tabular-nums}
-#faceNav{position:absolute;bottom:max(12px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);padding:7px;white-space:nowrap;color:white;background:#243e37f0;font-size:14px;border-radius:14px;box-shadow:0 3px 24px #0002}
+#faceNav{position:absolute;bottom:max(12px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);padding:7px;white-space:nowrap;color:white;background:#4b3828f0;font-size:14px;border-radius:14px;box-shadow:0 3px 24px #0002}
 #faceNav button{color:var(--ink);background:white;border-radius:9px;padding:8px 14px}
 #faceNav button:disabled{cursor:default}
 #faceNav span{padding:0 6px;font-variant-numeric:tabular-nums}
-#faceHalves:has(.is-reading:last-child)~#faceNav{top:var(--cap);bottom:auto}
+#faceReader.reading-lower #faceNav{top:var(--cap);bottom:auto}
 @media(max-width:655px){
   #faceDialog:not(.reading){padding:12px 16px 16px}
   .face-body{grid-template-columns:1fr;gap:9px}
