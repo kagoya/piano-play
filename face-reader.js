@@ -20,6 +20,9 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
   const marker=el('faceRowMarker'),one=el('faceOne'),groupButton=el('faceGroup');
   let byRow=store.get('faceByRow',false)===true;
   const layout=el('faceLayout'),method=el('faceMethod'),hold=el('faceHold');
+  // Start existing installations in split view too. Save only explicit
+  // choices made with the new default, independently of playback scrolling.
+  const layoutKey='faceReaderLayout';
   const easy=el('faceEasy'),reverse=el('faceReverse'),jaw=el('faceJaw'),power=el('facePower'),start=el('faceStart');
   const gate=new FaceSignal(),center=new HeadCenter(),align=el('faceCenter');
   let lastYaw=null;
@@ -51,7 +54,7 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
     center.reset();lastYaw=null;gate.release();trialUntil=0;
   });
   for(const control of [layout,method,hold,easy,reverse,jaw]){
-    const key=control.id;
+    const key=control===layout?layoutKey:control.id;
     if(control.type==='checkbox')control.checked=store.get(key,control.defaultChecked)===true;
     else if(control!==layout){
       control.value=store.get(key,control.value);
@@ -113,8 +116,7 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
     if(chosenPage&&chosenPage!==current?.page)visit=null;
     const canSplit=!!(ms.length&&annotations.pages.length);
     layout.querySelector('[value="split"]').disabled=!canSplit;
-    const initial=el('verticalScroll').value==='split'?'split':'page';
-    layout.value=canSplit&&store.get('faceLayout',initial)==='split'?'split':'page';
+    layout.value=canSplit&&store.get(layoutKey,'split')!=='page'?'split':'page';
     guide();settings();resetStatus();
     dialog.showModal();
   }
