@@ -1,6 +1,8 @@
 // Angles and expressions are relative to the player, not the mirrored preview.
 export const usesHead=mode=>mode==='head'||mode==='all';
-export const headTarget=easy=>easy?30:45;
+export const headTarget=easy=>easy?15:20;
+// Leave a neutral zone well inside the turn threshold for rearming.
+const headCentered=(yaw,easy)=>Math.abs(yaw)<=headTarget(easy)/2;
 
 // Remember the camera offset for this session only. Never learn a turned pose
 // as the new center after a missed frame or while a gesture is being held.
@@ -31,13 +33,13 @@ export class HeadCenter {
 function expression(s,mode,easy,pending){
   // Turning sideways can hide an eye or distort the mouth. In combined mode
   // reserve this range for the head, even before it reaches the threshold.
-  if(usesHead(mode)&&(mode==='head'||Math.abs(s.yaw)>20)){
+  if(usesHead(mode)&&(mode==='head'||!headCentered(s.yaw,easy))){
     const side=Math.sign(s.yaw);
     const holding=pending?.kind==='head'&&pending.side===side;
-    // Allow for slightly underestimated rotations. Require a larger initial
-    // turn than the angle needed to hold it through frame-to-frame jitter.
-    const limit=Math.round(headTarget(easy)*.85)-(holding?4:0);
-    return Math.abs(s.yaw)>=limit?{kind:'head',side}:null;
+    // Start at the angle shown in the preview. Tolerate small changes in
+    // the measured angle only after a turn has already started.
+    const limit=headTarget(easy)-(holding?3:0);
+    return Math.round(Math.abs(s.yaw))>=limit?{kind:'head',side}:null;
   }
   const wink=s.eyeBlinkRight-s.eyeBlinkLeft;
   const mouth=s.mouthRight-s.mouthLeft;
@@ -71,7 +73,7 @@ export class FaceSignal {
     if(missing||now-this.last>320||now<=this.last)this.release();
     this.last=now;
     if(missing)return {state:'lost'};
-    const centered=!usesHead(mode)||Math.abs(scores.yaw)<=15;
+    const centered=!usesHead(mode)||headCentered(scores.yaw,easy);
     const neutral=centered&&(mode==='head'||(
       (mode==='mouth'||Math.max(scores.eyeBlinkLeft,scores.eyeBlinkRight)<.49)
       && (mode==='eyes'||Math.abs(scores.mouthRight-scores.mouthLeft)<(easy ? .12 : .18))));
