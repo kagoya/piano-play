@@ -119,12 +119,14 @@ body.horizontal #faceQuick{display:none}
 #faceCenter:disabled{opacity:.65}
 .reading #faceCenter{display:none}
 .face-trial{display:grid;grid-template-columns:1fr 1fr;text-align:center;margin-top:12px;gap:8px;font-size:13px}
+.face-trial:has(#faceJawHint:not([hidden])){grid-template-columns:repeat(3,1fr)}
 .face-trial span{border-radius:7px;background:#f0f3ed;color:#53675d;padding:7px}
-[data-side=left] #faceLeft,[data-side=right] #faceRight{background:#22654b;color:#fff}
+[data-side=left] #faceLeft,[data-side=open] #faceJawHint,[data-side=right] #faceRight{background:#22654b;color:#fff}
 .face-meter,#faceResult{grid-column:1/-1}
 .face-meter{height:5px;background:#e6ede6;overflow:hidden;border-radius:4px}
 #faceMeter{width:100%;height:100%;background:#24885a;display:block;transform:scaleX(0);transform-origin:left}
 [data-side=left] #faceMeter{transform-origin:right}
+[data-side=open] #faceMeter{transform-origin:center}
 #faceResult{min-height:2.8em;font-size:13px;line-height:1.5}
 .face-options label{font-size:13px;margin-bottom:10px}
 .face-options select{font-size:14px;padding:6px 8px;min-width:156px;min-height:42px}
@@ -193,6 +195,8 @@ body.horizontal #faceQuick{display:none}
   .face-footer{flex-direction:column;margin-top:12px;gap:12px;padding-top:12px}
   .face-footer button{padding:8px 10px;font-size:13px}
   .face-options label{margin-bottom:6px}
+  .face-options .face-check + .face-check{display:inline-flex;margin:0 10px 0 0}
+  #faceResult{min-height:1.5em}
   #faceNav{gap:5px;font-size:13px}
   #faceNav button{padding:7px 10px}
 }
@@ -206,7 +210,7 @@ body.horizontal #faceQuick{display:none}
   .face-options select{min-width:0;font-size:13px;min-height:38px}
   .face-preview{aspect-ratio:2/1}
   .face-trial{margin-top:5px;gap:4px}
-  .face-trial span{padding:3px}
+  .face-trial span{padding:3px 0;font-size:12px}
   #faceResult{font-size:12px}
   #faceGuide{margin:0;padding:6px 9px;font-size:12px}
   .face-footer{margin-top:2px;padding-top:6px;gap:10px}
