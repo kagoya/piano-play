@@ -1,6 +1,7 @@
 import { FaceCamera } from './face-camera.js';
 import { FaceSignal, HeadCenter, headTarget, usesHead } from './face-signal.js';
 import { visitAt } from './follow.js';
+import { bindScoreTap, printedMeasure, splitHit } from './measure-tap.js';
 
 const el=id=>document.getElementById(id);
 function label(id,text){if(el(id).textContent!==text)el(id).textContent=text;}
@@ -14,10 +15,16 @@ function fittedBox(node,width,height){
   return {x:box.left+(box.width-w)/2,y:box.top+(box.height-h)/2,w,h};
 }
 
-// This reader owns only the displayed position. It never seeks or restarts audio.
-export function setupFaceReader({player,follower,annotations,split,store,onClose}){
+// A tap moves the reading position. Only the explicit start button hands
+// the selected bar back to the player and closes the camera.
+export function setupFaceReader({player,follower,annotations,split,store,onClose,onPlayBar}){
   const dialog=el('faceDialog'),reader=el('faceReader'),paper=el('facePaper'),halves=el('faceHalves');
   const marker=el('faceRowMarker'),one=el('faceOne'),groupButton=el('faceGroup');
+  const barMarker=el('faceBarMarker'),playHere=el('facePlayHere');
+  let selectedBar=null;
+  function clearBar(){
+    selectedBar=null;barMarker.hidden=true;playHere.hidden=true;
+  }
   let byRow=store.get('faceByRow',false)===true;
   const layout=el('faceLayout'),method=el('faceMethod'),hold=el('faceHold');
   // Start existing installations in split view too. Save only explicit
@@ -83,6 +90,7 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
     resetStatus(message);
   }
   function settings(){
+    clearBar();
     gate.release();trialUntil=0;
     clearTimeout(navTimer);
     dialog.classList.remove('reading');
@@ -139,6 +147,7 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
   const atEnd=()=>index()>=total()-1;
   function markRow(){
     if(reader.hidden)return;
+    barMarker.hidden=true;
     const row=rowAt(visit),useSplit=lastLayout==='split';
     const node=useSplit?halves.querySelector('[data-visit="'+visit+'"]'):paper.firstElementChild;
     if(!node||!row||(!useSplit&&(row.page!==page+1||!node.naturalWidth))){
@@ -165,6 +174,24 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
     Object.assign(marker.style,{left:rect.x-area.left+'px',top:rect.y-area.top+'px',
       width:rect.w+'px',height:rect.h+'px'});
     marker.hidden=false;
+    if(selectedBar){
+      const m=selectedBar;
+      let left,width,top,height;
+      if(useSplit){
+        const v=row.view,box=node.viewBox.baseVal;
+        const r=fittedBox(node,box.width,box.height),scale=r.w/box.width;
+        left=r.x+(v.x+m.x*v.w-box.x)*scale;
+        width=m.w*v.w*scale;
+        top=r.y+(row.top-box.y)*scale;
+        height=(row.bottom-row.top)*scale;
+      }else{
+        const r=fittedBox(node,node.naturalWidth,node.naturalHeight);
+        left=r.x+m.x*r.w;width=m.w*r.w;
+        top=r.y+m.y*r.h;height=m.h*r.h;
+      }
+      Object.assign(barMarker.style,{left:left-area.left+'px',top:top-area.top+'px',width:width+'px',height:height+'px'});
+      barMarker.hidden=false;
+    }
     reader.classList.toggle('reading-lower',rect.y+rect.h/2>area.top+area.height/2);
   }
   function render(){
@@ -211,6 +238,7 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
   }
   function returnToBeginning(){
     if(!ready||reader.hidden)return;
+    clearBar();
     page=0;visit=0;
     // Keep the camera alignment and the delay after a recognized gesture.
     // A held turn must not advance the first row of the next pass.
@@ -225,6 +253,7 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
     if(next<0||next>=total()){
       announce(next<0?'最初の譜面です':'最後の譜面です');return;
     }
+    clearBar();
     if(stepping()||lastLayout==='split'){
       visit=next*(stepping()?1:size);
       page=rowAt(visit).page-1;
@@ -330,10 +359,32 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
   });
   el('facePrev').addEventListener('click',()=>{turn(-1);showNav();});
   el('faceNext').addEventListener('click',()=>{turn(1);showNav();});
-  reader.addEventListener('click',e=>{
-    if(e.target.closest('button,#faceNav,#faceUnit'))return;
+  playHere.addEventListener('click',()=>{
+    if(!selectedBar)return;
+    const bar=selectedBar;
+    close();
+    onPlayBar(bar);
+  });
+  bindScoreTap(reader,e=>{
+    if(!ready||reader.hidden)return null;
+    if(lastLayout==='split')return splitHit(halves,split,player,e);
+    const image=paper.firstElementChild;
+    if(!image?.naturalWidth)return null;
+    const box=fittedBox(image,image.naturalWidth,image.naturalHeight);
+    const current=visits()[visit];
+    return printedMeasure(follower.measures,page+1,(e.clientX-box.x)/box.w,(e.clientY-box.y)/box.h,
+      current?.t??player.position,current,player.mode==='ab'?player:null);
+  },bar=>{
+    if(!ready||reader.hidden||!follower.measures.includes(bar))return;
+    visit=visitAt(visits(),bar.t);page=bar.page-1;
+    selectedBar=bar;
+    playHere.textContent='第'+bar.measure+'小節から'+(player.waitMode?'練習':'再生');
+    playHere.hidden=false;
+    gate.release();render();showNav();
+    announce('第'+bar.measure+'小節');
+  },(e,held)=>{
     const x=e.clientX/innerWidth;
-    if(x<.24||x>.76)turn(x<.24?-1:1);
+    if(!held&&(x<.24||x>.76))turn(x<.24?-1:1);
     else if(el('faceNav').hidden)showNav();
     else el('faceNav').hidden=true;
   });

@@ -216,8 +216,13 @@ export class PianoPlayer extends EventTarget {
     this.playing = false;this.testing=false;clearTimeout(this.testTimer);
     this.waitPractice.close();this.countPlan=null;this.generation++; clearInterval(this.timer); cancelAnimationFrame(this.raf); this.stopVoices(); this.signal('change');
   }
-  reanchor(position) {
-    const counting=!!this.countInState;
+  // Start a fresh bar without releasing the active mic or scheduling a
+  // second playback loop. Count in again even when already playing.
+  restartBar(position) {
+    if(this.mode==='ab' && (position<this.a || position>=this.b))this.mode='off';
+    this.reanchor(position,true);
+  }
+  reanchor(position,counting=!!this.countInState) {
     this.base = clamp(position, 0, this.duration);
     if (this.playing) { this.stopVoices();if(this.waitMode)this.waitPractice.begin(counting);else this.armTimeline(counting); }
     this.signal('change');
