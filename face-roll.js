@@ -46,8 +46,8 @@ export class BarClock {
 // Face reading owns a separate clock. The normal transport and microphone
 // remain paused. Reuse the decoded samples, Web Audio output and roll renderer.
 export class FaceRoll {
-  constructor({player,roll,split,annotations,store}){
-    this.audio=player;this.original=roll;this.annotations=annotations;this.store=store;
+  constructor({player,roll,split,annotations,store,scoreView}){
+    this.scoreView=scoreView;this.audio=player;this.original=roll;this.annotations=annotations;this.store=store;
     const root=roll.root.cloneNode(true);
     root.id='faceRoll';
     el('faceReader').prepend(root);
@@ -105,20 +105,22 @@ export class FaceRoll {
     gain.setValueAtTime(volume,Math.max(now,end-.005));
     gain.linearRampToValueAtTime(0,end);
   }
-  async open(index){
+  async open(index,layout='roll',entryRate=null){
     const a=this.audio,bars=this.view.follower.measures,session=++this.session;
     this.active=true;this.ready=false;
     this.notes=barNotes(a.notes,bars);this.initialTempo=a.initialTempo;this.end=a.duration;
-    this.speed.value=String(this.store.get('faceSpeed',a.rate));
+    this.speed.value=String(entryRate??this.store.get('faceSpeed',a.rate));
     if(this.speed.selectedIndex<0)this.speed.value=String(a.rate);
     this.rate=Number(this.speed.value);this.speed.disabled=true;
     this.clock=new BarClock(bars,a.duration);
     this.clock.start(index,0,this.rate);
     this.playing=false;this.ctx=null;this.countInState=null;
     this.preparing=true;
-    this.view.load(this.original.pages,this.original.written);
-    this.view.annotate(this.annotations);
-    this.view.prepare();this.view.open();this.view.update(this.position);
+    if(layout==='roll'){
+      this.view.load(this.original.pages,this.original.written);
+      this.view.annotate(this.annotations);
+      this.view.prepare();this.view.open();this.view.update(this.position);
+    }else this.scoreView.open(this,layout);
     const state=el('faceStepState');
     state.disabled=true;state.textContent='準備中…';state.dataset.state='loading';
     el('facePiano').disabled=true;
@@ -156,7 +158,7 @@ export class FaceRoll {
     cancelAnimationFrame(this.frame);
     this.audio.stopVoices();
     this.restoreVolume();
-    this.ctx=null;this.view.clear();this.notes=null;
+    this.ctx=null;this.view.clear();this.scoreView.close();this.notes=null;
   }
   // Schedule just one authorized bar. A held note crosses a reserved boundary
   // on its original voice. Re-entering from a stop picks up any ongoing ties.
@@ -230,7 +232,8 @@ export class FaceRoll {
         {beat:(this.plan.totalBeats-Math.min(this.plan.totalBeats,Math.ceil((this.anchor-now)/this.plan.beatSeconds)))%this.plan.beats+1}:null;
       if(!this.countInState)this.plan=null;
     }
-    this.view.update(this.position);
+    if(this.scoreView.active)this.scoreView.update();
+    else this.view.update(this.position);
     this.status();
   }
   status(){
@@ -248,8 +251,9 @@ export class FaceRoll {
     el('facePrev').disabled=!!count;
     el('faceNext').textContent=c.queued?'予約済み':c.last?'最初へ':c.waiting?'次へ →':'次を予約 →';
     el('facePage').textContent=(c.index+1)+' / '+c.bars.length;
+    this.scoreView.status(text,b.disabled);
   }
   hit(e){return this.view.hit(e);}
-  resize(){if(this.active)this.view.update(this.position,true);}
+  resize(){if(this.scoreView.active)this.scoreView.resize();else if(this.active)this.view.update(this.position,true);}
 }
 

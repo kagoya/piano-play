@@ -18,12 +18,26 @@ function fittedBox(node,width,height){
 
 // A tap moves the reading position. Only the explicit start button hands
 // the selected bar back to the player and closes the camera.
-export function setupFaceReader({player,follower,annotations,split,roll,store,onClose,onPlayBar}){
+export function setupFaceReader({player,follower,annotations,split,roll,store,scoreView,onClose,onPlayBar}){
   const dialog=el('faceDialog'),reader=el('faceReader'),paper=el('facePaper'),halves=el('faceHalves');
   const marker=el('faceRowMarker'),one=el('faceOne'),groupButton=el('faceGroup');
   const barMarker=el('faceBarMarker'),playHere=el('facePlayHere');
-  const steps=new FaceRoll({player,roll,split,annotations,store});
-  let rollIndex=0;
+  const steps=new FaceRoll({player,roll,split,annotations,store,scoreView});
+  let rollIndex=0,repeatLayout=null,entryRate=null;
+  const isPlayback=mode=>!!mode&&mode!=='split'&&mode!=='page';
+  // The other score layouts live in the main window. Keep the live camera
+  // attached and the music interactive by docking this dialog as a toolbar.
+  function dock(on,closing=false){
+    if(dialog.classList.contains('docked')===on)return;
+    if(dialog.open)dialog.close();
+    dialog.classList.toggle('docked',on);
+    if(on)dialog.show();
+    else if(!closing)dialog.showModal();
+  }
+  el('faceLineSize').addEventListener('change',()=>{
+    const zoom=el('horizontalSize');
+    zoom.value=el('faceLineSize').value;zoom.dispatchEvent(new Event('change'));
+  });
   let selectedBar=null;
   function clearBar(){
     selectedBar=null;barMarker.hidden=true;playHere.hidden=true;
@@ -38,9 +52,9 @@ export function setupFaceReader({player,follower,annotations,split,roll,store,on
   let lastYaw=null;
   let camera=null,ready=false,images=[],page=0,visit=0,size=1,lastLayout=null;
   let navTimer,noticeUntil=0,trialUntil=0;
-  const prefs=()=>({mode:method.value,hold:Number(hold.value),easy:easy.checked,reverse:reverse.checked,openNext:jaw.checked,interval:layout.value==='roll'?1000:2000});
+  const prefs=()=>({mode:method.value,hold:Number(hold.value),easy:easy.checked,reverse:reverse.checked,openNext:jaw.checked,interval:isPlayback(layout.value)?1000:2000});
   function guide(){
-    const head=usesHead(method.value),rolling=layout.value==='roll';
+    const head=usesHead(method.value),rolling=isPlayback(layout.value);
     el('faceRollHint').hidden=!rolling;
     label('faceStart',rolling?'小節再生を始める':lastLayout?'譜めくりに戻る':'譜めくりを始める');
     const what={eyes:'片目を閉じます。',mouth:'口を片側に寄せます。',both:'片目を閉じるか、口を片側に寄せます。',
@@ -96,7 +110,7 @@ export function setupFaceReader({player,follower,annotations,split,roll,store,on
     old?.stop();
     resetStatus(message);
   }
-  function settings(){
+  function settings(closing=false){
     if(steps.active){
       rollIndex=steps.clock.index;
       visit=visitAt(visits(),steps.bar.t);
@@ -108,13 +122,14 @@ export function setupFaceReader({player,follower,annotations,split,roll,store,on
     clearTimeout(navTimer);
     dialog.classList.remove('reading');
     reader.hidden=true;
+    dock(false,closing===true);
     guide();
     dialog.scrollTop=0;
   }
   function close(){
     if(dialog.open)player.standalone.stop();
-    if(lastLayout)onClose?.(atEnd());
-    stop();settings();
+    if(lastLayout){repeatLayout=lastLayout;onClose?.(atEnd());}
+    stop();settings(true);
     marker.hidden=true;
     reader.classList.remove('reading-lower');
     paper.replaceChildren();
@@ -125,8 +140,13 @@ export function setupFaceReader({player,follower,annotations,split,roll,store,on
       dialog.close();
     }
   }
-  function open(){
-    if(dialog.open)return;
+  function open(preferred=null){
+    if(dialog.open){
+      if(scoreView.active)settings();
+      return;
+    }
+    const currentLayout=preferred||scoreView.currentLayout();
+    entryRate=player.playing?player.rate:null;
     const chosenPage=player.playing||player.position>=player.duration||document.body.classList.contains('score-only')
       ? 0 : Number(el('pageSelect').value);
     // Also cancel any audio or microphone start still awaiting permission or samples.
@@ -141,9 +161,11 @@ export function setupFaceReader({player,follower,annotations,split,roll,store,on
     if(chosenPage&&chosenPage!==current?.page)visit=null;
     const canSplit=!!(ms.length&&annotations.pages.length);
     layout.querySelector('[value="split"]').disabled=!canSplit;
-    layout.querySelector('[value="roll"]').disabled=!roll.available;
-    const saved=roll.active?'roll':store.get(layoutKey,'split');
-    layout.value=saved==='roll'&&roll.available?'roll':canSplit&&saved!=='page'?'split':'page';
+    for(const opt of layout.options)if(isPlayback(opt.value)){
+      opt.disabled=!ms.length||(['pairs','roll','horizontal'].includes(opt.value)&&!canSplit);
+    }
+    const saved=currentLayout||store.get(layoutKey,'split');
+    layout.value=Array.from(layout.options).some(o=>o.value===saved&&!o.disabled)?saved:canSplit?'split':'page';
     rollIndex=ms.length?visitAt(ms,pos):0;
     if(chosenPage&&chosenPage!==current?.page)rollIndex=Math.max(0,ms.findIndex(m=>m.page===chosenPage));
     settings();resetStatus();
@@ -165,7 +187,7 @@ export function setupFaceReader({player,follower,annotations,split,roll,store,on
   const stepping=()=>byRow&&visit>=0&&!!rowAt(visit);
   const total=()=>stepping()?visits().length:lastLayout==='split'?Math.ceil(visits().length/size):images.length;
   const index=()=>stepping()?visit:lastLayout==='split'?Math.floor(visit/size):page;
-  const atEnd=()=>steps.active?steps.last:lastLayout==='roll'?rollIndex===follower.measures.length-1:index()>=total()-1;
+  const atEnd=()=>steps.active?steps.last:isPlayback(lastLayout)?rollIndex===follower.measures.length-1:index()>=total()-1;
   function markRow(){
     if(reader.hidden||steps.active)return;
     barMarker.hidden=true;
@@ -299,7 +321,9 @@ export function setupFaceReader({player,follower,annotations,split,roll,store,on
   }
   function sample(data,now){
     if(!ready)return;
-    if(el('pulseDialog').open){gate.release();return;}
+    if(el('pulseDialog').open||scoreView.active&&document.querySelector('dialog[open]:not(#faceDialog)')){
+      gate.release();return;
+    }
     const head=usesHead(method.value);
     lastYaw=data?.yaw;
     const yaw=head?center.angle(lastYaw,now):null;
@@ -357,7 +381,7 @@ export function setupFaceReader({player,follower,annotations,split,roll,store,on
   power.addEventListener('click',()=>camera?stop():startCamera());
   function startReading(){
     if(!ready)return;
-    if(follower.measures.length&&annotations.pages.length){
+    if(['split','page','roll','pairs'].includes(layout.value)&&follower.measures.length&&annotations.pages.length){
       try{split.prepare(annotations.pages);}catch(e){
         if(layout.value!=='page'){label('faceResult',e.message);return;}
       }
@@ -372,12 +396,14 @@ export function setupFaceReader({player,follower,annotations,split,roll,store,on
       halves.style.setProperty('--solfege-ink',annotations.solfegeColor);
     }
     if(rowAt(visit))page=rowAt(visit).page-1;
-    const rolling=layout.value==='roll';
-    if(rolling&&lastLayout!=='roll'){
+    const rolling=isPlayback(layout.value);
+    if(rolling&&lastLayout&&!isPlayback(lastLayout)){
       const row=visits()[visit],bars=follower.measures;
-      if(row&&visitAt(visits(),bars[rollIndex].t)!==visit)rollIndex=visitAt(bars,row.t);
+      if(row&&Number.isFinite(row.t)&&visitAt(visits(),bars[rollIndex].t)!==visit)rollIndex=visitAt(bars,row.t);
     }
     lastLayout=layout.value;
+    el('faceLineLabel').hidden=lastLayout!=='horizontal';
+    el('faceLineSize').value=el('horizontalSize').value;
     reader.classList.toggle('roll-reading',rolling);
     for(const id of ['faceStepState','facePiano','faceSpeed','faceReplay'])el(id).hidden=!rolling;
     el('facePrev').disabled=false;el('faceNext').disabled=false;
@@ -389,7 +415,9 @@ export function setupFaceReader({player,follower,annotations,split,roll,store,on
     if(rolling){
       marker.hidden=barMarker.hidden=paper.hidden=halves.hidden=el('faceUnit').hidden=el('faceNav').hidden=true;
       reader.classList.remove('reading-lower');
-      steps.open(rollIndex).catch(e=>{
+      if(lastLayout!=='roll')dock(true);
+      const rate=entryRate;entryRate=null;
+      steps.open(rollIndex,lastLayout,rate).catch(e=>{
         if(!steps.active)return;
         settings();label('faceResult',e.message);
       });
@@ -398,9 +426,9 @@ export function setupFaceReader({player,follower,annotations,split,roll,store,on
   }
   start.addEventListener('click',startReading);
   el('faceBeginning').addEventListener('click',returnToBeginning);
-  for(const id of ['faceOpen','faceQuick'])el(id).addEventListener('click',open);
+  for(const id of ['faceOpen','faceQuick','faceFollowing'])el(id).addEventListener('click',()=>open());
   for(const id of ['faceClose','faceEnd'])el(id).addEventListener('click',close);
-  for(const id of ['faceSettings','faceEdit'])el(id).addEventListener('click',settings);
+  for(const id of ['faceSettings','faceEdit'])el(id).addEventListener('click',()=>settings());
   for(const button of [one,groupButton])button.addEventListener('click',()=>{
     byRow=button===one;
     store.set('faceByRow',byRow);
@@ -415,6 +443,13 @@ export function setupFaceReader({player,follower,annotations,split,roll,store,on
     close();
     onPlayBar(bar);
   });
+  function playMeasure(bar){
+    if(!ready||!steps.ready||!follower.measures.includes(bar))return;
+    gate.release();steps.play(follower.measures.indexOf(bar));el('faceNav').hidden=true;
+  }
+  function toggleNav(){
+    if(el('faceNav').hidden)showNav();else el('faceNav').hidden=true;
+  }
   bindScoreTap(reader,e=>{
     if(!ready||reader.hidden)return null;
     if(steps.active)return steps.hit(e);
@@ -427,9 +462,7 @@ export function setupFaceReader({player,follower,annotations,split,roll,store,on
       current?.t??player.position,current,player.mode==='ab'?player:null);
   },bar=>{
     if(!ready||reader.hidden||!follower.measures.includes(bar))return;
-    if(steps.active){
-      gate.release();steps.play(follower.measures.indexOf(bar));el('faceNav').hidden=true;return;
-    }
+    if(steps.active){playMeasure(bar);return;}
     visit=visitAt(visits(),bar.t);page=bar.page-1;
     selectedBar=bar;rollIndex=follower.measures.indexOf(bar);
     playHere.textContent='第'+bar.measure+'小節から'+(player.waitMode?'練習':'再生');
@@ -439,9 +472,17 @@ export function setupFaceReader({player,follower,annotations,split,roll,store,on
   },(e,held)=>{
     const x=e.clientX/innerWidth;
     if(!steps.active&&!held&&(x<.24||x>.76))turn(x<.24?-1:1);
-    else if(el('faceNav').hidden)showNav();
-    else el('faceNav').hidden=true;
+    else toggleNav();
   });
+  window.addEventListener('keydown',e=>{
+    if(!scoreView.active||document.querySelector('dialog[open]:not(#faceDialog)'))return;
+    if(e.key==='Escape'){
+      e.preventDefault();e.stopPropagation();close();return;
+    }
+    if(!/SELECT|INPUT|TEXTAREA/.test(e.target.tagName)&&['ArrowRight','ArrowLeft'].includes(e.key)){
+      e.preventDefault();e.stopPropagation();if(!e.repeat)turn(e.key==='ArrowRight'?1:-1);
+    }
+  },true);
   dialog.addEventListener('keydown',e=>{
     e.stopPropagation();
     if(!reader.hidden&&e.target.tagName!=='SELECT'&&['ArrowRight','ArrowLeft'].includes(e.key)){
@@ -450,13 +491,16 @@ export function setupFaceReader({player,follower,annotations,split,roll,store,on
   });
   dialog.addEventListener('cancel',e=>{e.preventDefault();close();});
   dialog.addEventListener('close',()=>{if(camera&&!dialog.open){player.standalone.stop();close();}});
-  window.addEventListener('resize',()=>{if(!reader.hidden)render();});
+  window.addEventListener('resize',()=>{if(!reader.hidden&&!scoreView.active)render();});
   window.addEventListener('pagehide',close);
   document.addEventListener('visibilitychange',()=>{if(document.hidden&&dialog.open)close();});
   return {
+    close(){if(dialog.open)close();},
+    playMeasure,toggleNav,
+    seek(t){playMeasure(follower.measures[visitAt(follower.measures,t)]);},
     async fromBeginning(){
       if(dialog.open)return;
-      open();
+      open(repeatLayout);
       page=0;visit=0;rollIndex=0;
       if(await startCamera())startReading();
     }

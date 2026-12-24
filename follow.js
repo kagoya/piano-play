@@ -181,7 +181,7 @@ export function verticalMotion(rows,visits,visibleTop,visibleBottom) {
 
 export class ScoreFollower {
   constructor(root, label, notice, button) {
-    Object.assign(this,{root,label,notice,button,measures:[],overlays:new Map(),crops:new Map(),continuous:false,index:-1,wasPlaying:false,tail:0});
+    Object.assign(this,{root,label,notice,button,measures:[],overlays:new Map(),crops:new Map(),continuous:false,topInset:0,index:-1,wasPlaying:false,tail:0});
     const interrupt=()=>{
       this.stopScroll();this.clearEdges();
       if(this.flow)this.holdRow=this.systems.get(this.measures[this.index]);
@@ -213,7 +213,7 @@ export class ScoreFollower {
     const vTop=viewport?.offsetTop||0,h=viewport?.height||window.innerHeight;
     const toolbar=document.querySelector('.score-toolbar');
     const sticky=toolbar?.offsetHeight&&getComputedStyle(toolbar).position==='sticky';
-    const top=vTop+(sticky?toolbar.offsetHeight:0)+(this.continuous?this.flowInset():16);
+    const top=vTop+this.topInset+(sticky?toolbar.offsetHeight:0)+(this.continuous?this.flowInset():16);
     const bottom=Math.min(vTop+h-16,document.getElementById('followingPlayer')?.getBoundingClientRect().top||Infinity);
     const bounds=this.root.getBoundingClientRect(),pages=new Map();
     for(const [page,{box}] of this.overlays){
@@ -374,8 +374,8 @@ export class ScoreFollower {
     this.resetFlow();
     this.clearEdges();
     this.setHead(0);this.setTail(0);this.opening=null;
-    const w=this.root.clientWidth,h=window.innerHeight;
-    this.threeRows=this.continuous&&w>=900&&h>=550&&w>h;
+    const w=this.root.clientWidth,h=window.innerHeight-this.topInset;
+    this.threeRows=this.continuous&&w>=900&&window.innerHeight>=550&&w>h;
     const pairOnly=this.continuous&&this.flowEnabled&&!this.threeRows&&w>h;
     this.crops=scorePageCrops(this.measures,this.systems,this.threeRows||pairOnly ? .006 : .065);
     const papers=this.root.querySelectorAll('.score-paper');
@@ -424,7 +424,7 @@ export class ScoreFollower {
       if(changed||force)document.getElementById('pageSelect').value=String(m.page);
     }else if(follow && ((playing && (changed || !this.wasPlaying)) || force)) {
       const viewport=window.visualViewport,inset=this.threeRows?landscapeInset:16;
-      let visibleTop=(viewport?.offsetTop||0)+inset,visibleBottom=(viewport?.offsetTop||0)+(viewport?.height||window.innerHeight)-inset;
+      let visibleTop=(viewport?.offsetTop||0)+this.topInset+inset,visibleBottom=(viewport?.offsetTop||0)+(viewport?.height||window.innerHeight)-inset;
       const center=(visibleTop+visibleBottom)/2;
       const portrait=this.portrait;
       const toolbar=document.querySelector('.score-toolbar');

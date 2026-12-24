@@ -150,15 +150,15 @@ export class SplitScore {
       this.root.style.setProperty('--rows-per-half',size);
       this.resetPanels();
     }
-    const mode=full?'full':player.playing?(player.countInState?'count':'playing'):'preview';
-    this.root.classList.toggle('split-mic',player.waitMode);
+    const mode=full?'full':this.follower.topInset?'face':player.playing?(player.countInState?'count':'playing'):'preview';
+    this.root.classList.toggle('split-mic',!!player.waitMode);
     if(!full&&(force||this.mode!==mode)){
       const toolbar=document.querySelector('.score-toolbar');
-      const top=getComputedStyle(toolbar).position==='sticky'?toolbar.offsetHeight:0;
+      const top=this.follower.topInset+(getComputedStyle(toolbar).position==='sticky'?toolbar.offsetHeight:0);
       const bottom=document.getElementById('followingPlayer').getBoundingClientRect();
       const room=bottom.height?innerHeight-bottom.top+10:12;
       this.root.style.setProperty('--menu-space',top+room+'px');
-      if(player.playing)window.scrollTo({top:scrollY+this.root.getBoundingClientRect().top-top,behavior:'auto'});
+      if(player.playing||this.follower.topInset)window.scrollTo({top:scrollY+this.root.getBoundingClientRect().top-top,behavior:'auto'});
     }
     this.mode=mode;
   }

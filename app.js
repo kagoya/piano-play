@@ -8,6 +8,7 @@ import { HorizontalScore } from './horizontal.js';
 import { PianoRoll } from './piano-roll.js';
 import { SplitScore } from './split-score.js';
 import { setupPulseControls } from './pulse-controls.js';
+import { FaceScore } from './face-score.js';
 import { setupFaceReader } from './face-reader.js';
 import { NoteFeedback, writtenNotes, practiceNotes } from './note-feedback.js';
 import {noteName} from './mic-wait.js';
@@ -50,6 +51,7 @@ const scoreMode=new ScoreOnlyMode({root:$('score'),player,follower,horizontal,ro
 }});
 let verticalMode=store.get('verticalMode','step');
 if(!['step','flow','split'].includes(verticalMode))verticalMode='step';
+let faceScore;
 const verticalScroll=$('verticalScroll'),verticalModes=$('verticalModes');
 function syncVerticalMode(){
   verticalScroll.value=followScore?verticalMode:'off';
@@ -66,6 +68,7 @@ function chooseVerticalMode(value){
   if(followScore)verticalMode=value;
   store.set('followScore',followScore);store.set('verticalMode',verticalMode);
   syncVerticalMode();
+  if(faceScore?.active){faceScore.resize();return;}
   if(ready&&!horizontal.active&&!roll.active){
     const pos=player.position;
     updateScore(pos,player.playing||scoreMode.active);
@@ -74,6 +77,7 @@ function chooseVerticalMode(value){
 }
 function updateScore(pos,force=false){
   if(!ready)return;
+  if(faceScore?.active){faceScore.update(force);return;}
   if(roll.active){
     if(split.active)split.close();
     roll.update(pos,force);
@@ -152,7 +156,8 @@ function setFaceRepeat(enabled){
     else $(id).removeAttribute('title');
   }
 }
-const faceReader=setupFaceReader({player,follower,annotations,split,roll,store,onClose:setFaceRepeat,onPlayBar:bar=>playBar(bar,true)});
+faceScore=new FaceScore({scoreMode,horizontal,split,follower,annotations,verticalScroll,player,time});
+const faceReader=setupFaceReader({player,follower,annotations,split,roll,store,scoreView:faceScore,onClose:setFaceRepeat,onPlayBar:bar=>playBar(bar,true)});
 let objectURLs = [];
 function revokeURLs() { for (const url of objectURLs) URL.revokeObjectURL(url); objectURLs = []; }
 function blobURL(blob) { const url = URL.createObjectURL(blob); objectURLs.push(url); return url; }
@@ -200,6 +205,7 @@ function renderList() {
 function showLibrary(open) { $('library').classList.toggle('open', open); $('backdrop').hidden = !open; $('openLibrary').setAttribute('aria-expanded', String(open)); if (open) $('search').focus(); }
 function updateFavorite() { const on = selected && favorites.has(selected.id); $('favoriteButton').textContent = on ? '♥' : '♡'; $('favoriteButton').setAttribute('aria-pressed', String(!!on)); $('favoriteButton').setAttribute('aria-label', on ? 'お気に入りから削除' : 'お気に入りに追加'); }
 async function selectSong(song) {
+  faceReader.close();
   setIntro(song);
   setFaceRepeat(false);
   scoreMode.exit();feedback.clear();horizontal.load([],[]);split.clear();roll.clear();
@@ -325,6 +331,7 @@ function updateMeter(){
   setText('micAdvice',advice);
 }
 function updateTransport() {
+  if(faceScore?.active){faceScore.update();return;}
   const pos = player.position; $('currentTime').textContent = time(pos); $('progress').max = player.duration || 100; $('progress').value = pos; $('progress').setAttribute('aria-valuetext', time(pos));
   const counting=player.countInState,timing=player.timingAt(pos);
   updateMeter();
@@ -407,6 +414,7 @@ for(const [id,layout] of [['horizontalStart','horizontal'],['rollStart','roll']]
 }
 $('scoreOnlyStart').addEventListener('click',()=>{if(player.playing)scoreMode.exit();else beginPlayback(false);});
 async function playBar(bar,only=scoreMode.active){
+  if(faceScore.active){faceReader.playMeasure(bar);return;}
   if(!ready||!follower.measures.includes(bar)||$('play').disabled||player.waitPractice.pending)return;
   const region=player.mode==='ab';
   setFaceRepeat(false);
@@ -425,13 +433,14 @@ async function playBar(bar,only=scoreMode.active){
   }
 }
 function togglePanel(){
+  if(faceScore.active){faceReader.toggleNav();return;}
   if(!scoreMode.active)return;
   if(scoreMode.controls.hidden)scoreMode.showControls();else scoreMode.hideControls();
 }
-bindScoreTap(follower.root,e=>pageHit(follower,player,e),playBar,togglePanel);
+bindScoreTap(follower.root,e=>pageHit(follower,faceScore.steps||player,e),playBar,togglePanel);
 bindScoreTap(horizontal.root,e=>lineHit(horizontal,e),playBar,togglePanel);
 bindScoreTap(roll.root,e=>roll.hit(e),playBar,togglePanel);
-bindScoreTap(split.root,e=>splitHit(split.root,split,player,e),playBar,togglePanel);
+bindScoreTap(split.root,e=>splitHit(split.root,split,faceScore.steps||player,e),playBar,togglePanel);
 async function resumeFrom(beginning){
   if(!ready)return;
   if(beginning&&repeatFace)return faceReader.fromBeginning();
@@ -486,7 +495,8 @@ player.addEventListener('meter',updateMeter);
 player.addEventListener('micerror',()=>{scoreMode.exit();toast(player.waitPractice.problem);});
 for(const id of ['skipMicNote','scoreOnlySkip'])$(id).addEventListener('click',()=>player.waitPractice.skip());
 $('restart').addEventListener('click', () => player.seek(player.mode === 'ab' ? player.a : 0));
-$('progress').addEventListener('input', () => { if (ready) player.seek(Number($('progress').value)); });
+$('progress').addEventListener('input', () => { if (ready&&!faceScore.active) player.seek(Number($('progress').value)); });
+$('progress').addEventListener('change',()=>{if(faceScore.active)faceReader.seek(Number($('progress').value));});
 $('rollSpeed').replaceChildren(...Array.from($('speed').options,o=>o.cloneNode(true)));
 $('rollSpeed').addEventListener('change',()=>{$('speed').value=$('rollSpeed').value;setSpeed();});
 function setSpeed() { $('rollSpeed').value=$('speed').value;player.setRate(Number($('speed').value)); store.set('speed', Number($('speed').value)); }
@@ -501,10 +511,11 @@ function setMarker(which) {
   toast(`${which.toUpperCase()}を ${time(pos)} に設定しました`);
 }
 $('setA').addEventListener('click', () => setMarker('a')); $('setB').addEventListener('click', () => setMarker('b')); $('resetAB').addEventListener('click', () => { if (ready) { player.setLoop(player.mode, 0, player.duration); toast('区間を曲全体に戻しました'); } });
-$('volume').value = String(store.get('volume', 70)); player.setVolume(Number($('volume').value) / 100); $('volume').addEventListener('input', () => { player.setVolume(Number($('volume').value) / 100); store.set('volume', Number($('volume').value)); });
+$('volume').value = String(store.get('volume', 70)); player.setVolume(Number($('volume').value) / 100); $('volume').addEventListener('input', () => { player.setVolume(Number($('volume').value) / 100);faceScore.steps?.gateSound(); store.set('volume', Number($('volume').value)); });
 for (const [id, hand] of [['muteLeft', 'left'], ['muteRight', 'right']]) $(id).addEventListener('click', () => { const muted = $(id).getAttribute('aria-pressed') !== 'true'; $(id).setAttribute('aria-pressed', String(muted)); $(id).textContent = `${hand === 'left' ? '左手' : '右手'} ${muted ? 'OFF' : 'ON'}`; player.mute(hand, muted); });
-function setZoom(value) { zoom = clamp(value, .75, 2); $('score').style.setProperty('--zoom', zoom); $('zoomLabel').textContent = Math.round(zoom * 100) + '%'; if(ready)follower.update(player.position,player.playing&&!player.countInState,followScore,followScore); }
+function setZoom(value) { zoom = clamp(value, .75, 2); $('score').style.setProperty('--zoom', zoom); $('zoomLabel').textContent = Math.round(zoom * 100) + '%'; if(faceScore.active)faceScore.resize();else if(ready)follower.update(player.position,player.playing&&!player.countInState,followScore,followScore); }
 window.addEventListener('resize',()=>{if(ready)requestAnimationFrame(()=>{
+  if(faceScore.active){faceScore.resize();return;}
   if(roll.active){roll.update(player.position,true);return;}
   if(horizontal.active||!ready)return;
   if(split.active){
@@ -543,6 +554,7 @@ function networkState() { $('networkState').textContent = navigator.onLine ? '�
 window.addEventListener('online',networkState);window.addEventListener('offline',networkState);networkState();
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 function openStorage() {
+  faceReader.close();
   $('standaloneHint').textContent = standalone() ? 'ホーム画面アプリで開いています。この画面で曲を保存してください。' : 'iPadでは、ホーム画面に追加してから、そのアイコンで開き直して読み込んでください。PCでもこの画面から保存できます。';
   $('storageDialog').showModal();
 }
@@ -562,8 +574,8 @@ const prepareShell=(async()=>{
     if (!existing?.active || existing.active.scriptURL!==new URL('./sw.js',import.meta.url).href) await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
     else existing.update().catch(()=>{});
     await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),120000))]);
-    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v49');
-    for(const file of ['index.html','app.js','library.js','player.js', 'metronome.js','pulse-controls.js','metronome-samples.js','mic-wait.js','mic-staff.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','measure-tap.js','annotations.js','horizontal.js','piano-roll.js','split-score.js','note-feedback.js','face-signal.js','face-camera.js','face-reader.js','face-roll.js','face-worker.js','mp-vision.js','mp-wasm.js','mp-vision.wasm','face_landmarker.task','MEDIAPIPE_LICENSE.txt','MEDIAPIPE_NOTICE.txt','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリ・音源・顔認識用のファイルが不足しています。オンラインで開き直してください。');
+    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v50');
+    for(const file of ['index.html','app.js','library.js','player.js', 'metronome.js','pulse-controls.js','metronome-samples.js','mic-wait.js','mic-staff.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','measure-tap.js','annotations.js','horizontal.js','piano-roll.js','split-score.js','note-feedback.js','face-signal.js','face-camera.js','face-reader.js','face-roll.js','face-score.js','face-worker.js','mp-vision.js','mp-wasm.js','mp-vision.wasm','face_landmarker.task','MEDIAPIPE_LICENSE.txt','MEDIAPIPE_NOTICE.txt','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリ・音源・顔認識用のファイルが不足しています。オンラインで開き直してください。');
     offlineShellReady=true;const info=await metadata();if(info)$('storageState').textContent=`${info.songs.length}曲 保存済み · PCなしで使えます`;
     $('offlineHint').textContent='アプリ本体の保存は完了しています。保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';
   }catch(e){$('offlineHint').textContent=e.message;$('storageState').textContent='オフライン準備が未完了です';}

@@ -97,7 +97,7 @@ body.score-only .score-paper .note-overlay{top:var(--crop-shift)}
 /* Hands-free page turning. Keep camera controls outside the printed music. */
 #faceOpen{display:inline-flex;gap:7px;align-items:center;min-height:42px;font-size:13px;white-space:nowrap;border-color:#b7cabe;background:#f3f8f4}
 #faceOpen svg{width:20px;height:20px}
-body.horizontal #faceQuick{display:none}
+
 #faceDialog{width:min(690px,calc(100vw - 28px));max-width:none;max-height:94vh;max-height:94dvh;padding:22px 26px 24px;overscroll-behavior:contain}
 #faceDialog button{min-height:44px;touch-action:manipulation}
 .face-head,.face-footer,.face-footer>div,.face-options label,.face-top,#faceNav{display:flex;align-items:center;justify-content:space-between;gap:10px}
@@ -616,4 +616,63 @@ body.rolling.score-only #micBadge,body.rolling.score-only:not(.horizontal) #scor
   #faceReader.roll-reading #faceNav button{padding:6px;font-size:12px;min-width:0}
   #faceReader.roll-reading #facePage{display:none}
 }
+
+
+/* In score-based practice the camera bar leaves the score itself touchable. */
+#faceMenuButtons{display:none}
+#faceLayout{max-width:100%}
+#faceLineLabel{display:flex;align-items:center;gap:5px;font-size:12px;color:#dde7f4}
+#faceLineSize{background:#405066;color:white;border:0;padding:0 6px;min-height:35px;font-size:13px}
+#faceDialog.reading.docked{
+  --strip:46px;z-index:65;position:fixed;inset:0 0 auto;height:calc(var(--strip) + env(safe-area-inset-top));
+  max-height:none;overflow:visible;background:#263140;color:white;box-shadow:0 1px 6px #00122525
+}
+#faceDialog.docked #faceReader.roll-reading{display:block;background:transparent;overflow:visible;padding-bottom:0}
+#faceDialog.docked #faceReader .face-top{height:var(--strip)}
+#faceDialog.docked #faceNav{position:fixed;top:auto;bottom:max(10px,env(safe-area-inset-bottom))}
+body.face-playing{--face-bar:calc(46px + env(safe-area-inset-top))}
+body.face-playing #scoreOnlyControls,body.face-playing #scoreOnlyCount,body.face-playing #micBadge{display:none!important}
+body.face-playing main{padding-top:var(--face-bar)}
+body.face-playing #horizontalScore{top:var(--face-bar);height:calc(100dvh - var(--face-bar))}
+body.face-playing #horizontalScore .line-window{top:14px;bottom:max(14px,env(safe-area-inset-bottom))}
+body.face-playing.score-only #splitScore:not([hidden]){
+  top:var(--face-bar);height:calc(100dvh - var(--face-bar));padding-top:6px
+}
+body.face-page{overflow:hidden}
+body.face-page #score{position:fixed;inset:var(--face-bar) 0 env(safe-area-inset-bottom);display:grid;place-items:center;overflow:hidden}
+body.face-page #score::before,body.face-page #score::after,body.face-page .score-page:not(.face-current-page),body.face-page #score .score-header-mask{display:none}
+body.face-page #score .face-current-page{width:min(100%,calc((100dvh - var(--face-bar) - env(safe-area-inset-bottom)) * .7073))}
+body.face-page #score .score-paper{aspect-ratio:auto}
+body.face-page #score .score-paper img{position:static}
+body.face-menu #faceMenuButtons{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+body.face-menu #faceMenuButtons button{min-height:40px;font-size:13px}
+body.face-menu .library{top:var(--face-bar)}
+body.face-menu .score-toolbar{top:var(--face-bar)}
+body.face-menu .transport > :is(#restart,#play,.horizontal-start,#rollStart,#scoreOnlyStart),
+body.face-menu .practice :is(.mic-options,.speed-control,.repeat-control,.ab-control,#micPanel,#resumeActions,#loopRange,[data-pulse=solo],#practiceHint),
+body.face-menu #scoreOnly{display:none!important}
+body.face-menu .practice-options{gap:12px}
+body.face-menu #status{white-space:nowrap}
+body.face-menu #faceOpen{margin-right:auto}
+#faceFollowing{white-space:nowrap}
+@media(max-height:540px),(max-width:850px){
+  #faceDialog.reading.docked{--strip:40px}
+  body.face-playing{--face-bar:calc(40px + env(safe-area-inset-top))}
+  #faceLineLabel{font-size:0;gap:0}
+  #faceLineSize{font-size:12px;min-height:32px}
+  #faceLayout{max-width:210px}
+  #followingPlayer{gap:6px;padding:6px 8px;font-size:11px}
+  #followingPlayer button{padding:6px 9px;min-height:40px}
+}
+@media(max-width:600px){
+  #faceDialog.reading.docked{--strip:78px}
+  body.face-playing{--face-bar:calc(78px + env(safe-area-inset-top))}
+  #faceDialog.docked #faceReader .face-actions{width:100%;justify-content:center;gap:4px}
+  #faceDialog.docked #faceReader .face-actions button,#faceDialog.docked #faceReader .face-actions select{padding-inline:5px}
+  #faceDialog.docked #faceReader #faceSpeed{padding-inline:5px}
+  #followingPlayer{left:4px;right:4px}
+  #followingPlayer>div{min-width:0}
+  #followingPlayer button{flex-shrink:0}
+}
+@media(max-width:360px){#faceDialog.docked #faceReader .face-actions button,#faceDialog.docked #faceReader .face-actions select{font-size:11px;padding-inline:3px}}
 
