@@ -1,3 +1,4 @@
+// piano-release-52
 // Scores never leave this device. IndexedDB stores blobs; no upload endpoint.
 import { validateTracking } from './follow.js';
 const NAME = 'piano-library:' + new URL('./', import.meta.url).pathname + ':v1';
@@ -26,7 +27,10 @@ export function requiredAssets(songs) {
   return result;
 }
 export function validateManifest(input) {
-  if (input?.format !== 'piano-room-library' || input.version !== 1 || !Array.isArray(input.songs) || ![34,77,88,160,166].includes(input.songs.length) || !Array.isArray(input.assets)) throw new Error('34曲・77曲・88曲・160曲・166曲の保存用ファイル（.pianolib）を選んでください。');
+  if (input?.format !== 'piano-room-library' || input.version !== 1 || !Array.isArray(input.songs) || !Array.isArray(input.assets))
+    throw new Error('保存用ファイル（.pianolib）の形式を確認してください。');
+  if (![34,77,88,160,166].includes(input.songs.length))
+    throw new Error(input.songs.length+'曲のファイルを開けません。「アプリの更新を確認」を押してください。');
   const ids = new Set(), songs = [];
   for (const s of input.songs) {
     const special = s?.collection === 'special';

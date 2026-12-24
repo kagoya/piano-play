@@ -1,5 +1,6 @@
+// piano-release-52
 import { AnnotationView } from './annotations.js';
-import { metadata, asset, jsonAsset, importLibrary, verifyStored } from './library.js';
+import { metadata, asset, jsonAsset, importLibrary, verifyStored } from './library.js?release=52';
 import { PianoPlayer, clamp } from './player.js';
 import { ScoreFollower } from './follow.js';
 import { beatPattern, readMeasureTiming } from './count-in.js';
@@ -615,6 +616,17 @@ async function loadSavedLibrary() {
   if(info){$('storageState').textContent=offlineShellReady?`${songs.length}曲 保存済み · PCなしで使えます`:`${songs.length}曲 保存済み · アプリの保存を準備中`;const requested=Number(new URLSearchParams(location.search).get('song'));await selectSong(songs.find(s=>s.id===requested)||songs.find(s=>s.id===store.get('lastSong',1))||songs[0]);}
   else{$('songTitle').textContent='わたしのピアノ';$('songMeta').textContent='PCなしで使える、あなただけの練習室。';$('songNumber').textContent='YOUR OFFLINE PIANO ROOM';$('storageState').textContent='曲はまだ保存されていません';}
 }
+const updater=$('checkRelease');
+if(updater){
+  updater.onclick=()=>{if(!$('chooseLibrary').disabled)location.assign('./update.html');};
+  // A page that is already running keeps its old JS until it is reopened.
+  navigator.serviceWorker?.addEventListener('controllerchange',async()=>{
+    if(!(await caches.has('piano-offline:' + new URL('./',import.meta.url).pathname + ':v52'))){
+      updater.textContent='新版を開く';
+      if(!$('chooseLibrary').disabled)toast('アプリを更新しました。「曲を保存・更新」から新版を開けます。');
+    }
+  });
+}
 const prepareShell=(async()=>{
   try {
     if(!('serviceWorker'in navigator)||!window.isSecureContext)throw new Error('オフライン保存にはHTTPSでアプリを開く必要があります。案内されたサイトのURLから開いてください。');
@@ -622,14 +634,15 @@ const prepareShell=(async()=>{
     if (!existing?.active || existing.active.scriptURL!==new URL('./sw.js',import.meta.url).href) await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
     else existing.update().catch(()=>{});
     await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),120000))]);
-    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v51');
-    for(const file of ['index.html','app.js','library.js','player.js', 'metronome.js','pulse-controls.js','metronome-samples.js','mic-wait.js','mic-staff.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','measure-tap.js','annotations.js','horizontal.js','piano-roll.js','split-score.js','note-feedback.js','face-signal.js','face-camera.js','face-reader.js','face-roll.js','face-score.js','face-worker.js','mp-vision.js','mp-wasm.js','mp-vision.wasm','face_landmarker.task','MEDIAPIPE_LICENSE.txt','MEDIAPIPE_NOTICE.txt','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリ・音源・顔認識用のファイルが不足しています。オンラインで開き直してください。');
+    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v52');
+    for(const file of ['index.html','app.js','library.js','player.js', 'metronome.js','pulse-controls.js','metronome-samples.js','mic-wait.js','mic-staff.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','measure-tap.js','annotations.js','horizontal.js','piano-roll.js','split-score.js','note-feedback.js','face-signal.js','face-camera.js','face-reader.js','face-roll.js','face-score.js','face-worker.js','mp-vision.js','mp-wasm.js','mp-vision.wasm','face_landmarker.task','MEDIAPIPE_LICENSE.txt','MEDIAPIPE_NOTICE.txt','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href,{ignoreSearch:true})))throw new Error('アプリ・音源・顔認識用のファイルが不足しています。オンラインで開き直してください。');
     offlineShellReady=true;const info=await metadata();if(info)$('storageState').textContent=`${info.songs.length}曲 保存済み · PCなしで使えます`;
     $('offlineHint').textContent='アプリ本体の保存は完了しています。保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';
   }catch(e){$('offlineHint').textContent=e.message;$('storageState').textContent='オフライン準備が未完了です';}
 })();
 $('libraryFile').addEventListener('change',async()=>{
   const file=$('libraryFile').files[0];if(!file)return;
+  if(updater)updater.disabled=true;
   player.standalone.stop();player.pause();$('chooseLibrary').disabled=true;$('closeStorage').disabled=true;$('importProgress').hidden=false;$('importStatus').textContent='ファイルを確認しています…';
   try{
     const info=await importLibrary(file,(n,total)=>{$('importProgress').max=total;$('importProgress').value=n;$('importStatus').textContent=`保存の準備 ${n} / ${total}`;});
@@ -640,6 +653,14 @@ $('libraryFile').addEventListener('change',async()=>{
     if(!persistent)$('offlineHint').textContent='保存用ファイルを「ファイル」アプリに保管してください。サイトデータの削除や空き容量不足で保存が消えた場合に、読み込み直せます。';
     toast(offlineShellReady?`${info.songs.length}曲を保存しました。PCなしで使えます。`:'曲を保存しました。オフライン準備を確認してください。');
   }catch(e){$('importStatus').textContent=e.message;toast(e.message);}
-  finally{$('chooseLibrary').disabled=false;$('closeStorage').disabled=false;$('libraryFile').value='';}
+  finally{if(updater)updater.disabled=false;$('chooseLibrary').disabled=false;$('closeStorage').disabled=false;$('libraryFile').value='';}
 });
-try{await loadSavedLibrary();}catch(e){$('songTitle').textContent='保存状態を確認してください';$('storageState').textContent=e.message;toast(e.message);}
+try{
+  await loadSavedLibrary();
+  const link = new URL(location.href);
+  if (link.searchParams.get('import') === '1') {
+    link.searchParams.delete('import');
+    history.replaceState(null,'',link.href);
+    openStorage();
+  }
+}catch(e){$('songTitle').textContent='保存状態を確認してください';$('storageState').textContent=e.message;toast(e.message);}

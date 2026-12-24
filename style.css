@@ -688,3 +688,6 @@ body.face-menu #faceOpen{margin-right:auto}
 .song-item .edition{display:block;font-size:12px;font-weight:500;line-height:1.5;color:#705333;margin-top:1px;overflow-wrap:anywhere}
 #songSubtitle{font-size:clamp(15px,1.6vw,18px);font-weight:500;line-height:1.5;color:#705333;margin-top:4px}
 @media(max-width:410px){.storage-editions{font-size:10px;margin-left:4px}}
+
+.release-panel{display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between;border-top:1px solid var(--line);padding-top:12px;margin-top:14px;font-size:13px;color:#705333}
+.release-panel button{min-height:42px}
