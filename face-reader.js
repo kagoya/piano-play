@@ -162,8 +162,17 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
     const area=reader.getBoundingClientRect();
     let rect;
     if(useSplit){
-      const view=node.viewBox.baseVal;
-      rect=fittedBox(node,view.width,view.height);
+      const half=node.parentElement;
+      if(!byRow&&size===2&&half.childElementCount===2){
+        // Cover both row slots, including the gap. A tap may have selected
+        // the second row, so keep the bar marker tied to node below.
+        const first=half.firstElementChild.getBoundingClientRect();
+        const last=half.lastElementChild.getBoundingClientRect();
+        rect={x:first.left,y:first.top,w:first.width,h:last.bottom-first.top};
+      }else{
+        const view=node.viewBox.baseVal;
+        rect=fittedBox(node,view.width,view.height);
+      }
       // Reserve space outside the SVG so no notes lie under the border.
       rect.x-=9;rect.w+=18;rect.y-=4;rect.h+=8;
     }else{
