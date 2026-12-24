@@ -71,7 +71,7 @@ export class FaceSignal {
     this.armed=false;
     this.openUntil=-Infinity;
   }
-  read(scores,now,{mode='both',hold=450,easy=false,reverse=false,openNext=true}={}){
+  read(scores,now,{mode='both',hold=200,easy=false,reverse=false,openNext=true}={}){
     const previous=this.last;
     this.last=now;
     if(now-previous>320||now<=previous)this.release();

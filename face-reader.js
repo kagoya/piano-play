@@ -64,8 +64,10 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
     const key=control===layout?layoutKey:control.id;
     if(control.type==='checkbox')control.checked=store.get(key,control.defaultChecked)===true;
     else if(control!==layout){
-      control.value=store.get(key,control.value);
-      if(control.selectedIndex<0)control.selectedIndex=0;
+      // A saved duration from an older version may no longer be available.
+      const defaultValue=control.value;
+      control.value=store.get(key,defaultValue);
+      if(control.selectedIndex<0)control.value=defaultValue;
     }
     control.addEventListener('change',()=>{
       store.set(key,control.type==='checkbox'?control.checked:control.value);
