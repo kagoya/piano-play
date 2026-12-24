@@ -1,4 +1,4 @@
-import {visitAt,cursorAt} from './follow.js';
+import { visitAt, cursorAt, barLabel, barNumber } from './follow.js';
 import {splitHit} from './measure-tap.js';
 
 const white=p=>![1,3,6,8,10].includes(p%12);
@@ -219,7 +219,7 @@ export class PianoRoll {
       this.view=v;
       this.showNext(advance(f.measures,f.visits,i,this.start,this.end),left);
       if(!this.local){
-        f.label.textContent='第'+m.measure+'小節 · '+m.page+'ページ';
+        f.label.textContent=barLabel(m)+' · '+m.page+'ページ';
         document.getElementById('pageSelect').value=String(m.page);
       }
     }
@@ -283,7 +283,7 @@ export class PianoRoll {
         c.fillStyle='#ffffff15';c.fillRect(0,y,w,1);
         if(y>16&&y<line-15){
           c.fillStyle='#ffffff80';c.font='500 11px system-ui';c.textAlign='left';c.textBaseline='bottom';
-          c.fillText(m.measure,6,y-2);
+          c.fillText(barNumber(m) || '弱起',6,y-2);
         }
       }
       for(const n of this.notes){

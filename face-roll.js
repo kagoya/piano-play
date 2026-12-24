@@ -1,4 +1,4 @@
-import { visitAt } from './follow.js';
+import { visitAt, barLabel } from './follow.js';
 import { countInPlan } from './count-in.js';
 import { PianoRoll } from './piano-roll.js';
 
@@ -238,11 +238,11 @@ export class FaceRoll {
   }
   status(){
     const c=this.clock,b=el('faceStepState'),count=this.countInState;
-    const dest=c.last?'最初へ':'第'+c.bars[c.next].measure+'小節へ';
+    const dest=c.last?'最初へ':barLabel(c.bars[c.next])+'へ';
     const state=count?'count':c.waiting?'waiting':c.queued?'queued':'playing';
     const label=count?'カウント '+count.beat:c.waiting?'合図待ち　'+(c.last?'最初へ':'次へ →'):
       c.queued?dest+' 予約済み':'再生中';
-    const text='第'+c.bar.measure+'小節　'+label;
+    const text=barLabel(c.bar)+'　'+label;
     if(b.textContent===text&&b.dataset.state===state)return;
     b.dataset.state=state;b.textContent=text;
     b.disabled=!!count||c.queued;

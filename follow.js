@@ -17,6 +17,14 @@ export function validateTracking(tracking, duration, pages) {
   return list;
 }
 
+export function barNumber(m) {
+  return Number.isInteger(m.printedMeasure) && m.printedMeasure >= 0 ? m.printedMeasure : m.measure;
+}
+export function barLabel(m) {
+  const n = barNumber(m);
+  return n === 0 ? '弱起' : '第' + n + '小節';
+}
+
 export function visitAt(measures, time) {
   let lo=0, hi=measures.length;
   while (lo<hi) { const mid=(lo+hi)>>>1; if (measures[mid].t<=time) lo=mid+1; else hi=mid; }
@@ -415,7 +423,7 @@ export class ScoreFollower {
       for(const overlay of this.overlays.values()){overlay.box.hidden=true;overlay.cursor.hidden=true;}
       Object.assign(box.style,{left:`${m.x*100}%`,top:`${top*100}%`,width:`${m.w*100}%`,height:`${height*100}%`});
       Object.assign(cursor.style,{top:`${top*100}%`,height:`${height*100}%`});
-      box.dataset.measure=String(m.measure);this.label.textContent=`第${m.measure}小節 · ${m.page}ページ`;
+      box.dataset.measure=String(m.measure);this.label.textContent=`${barLabel(m)} · ${m.page}ページ`;
       this.index=i;
     }
     box.hidden=false;cursor.hidden=false;cursor.style.left=`${cursorAt(m,time)*100}%`;

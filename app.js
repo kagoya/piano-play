@@ -161,7 +161,23 @@ const faceReader=setupFaceReader({player,follower,annotations,split,roll,store,s
 let objectURLs = [];
 function revokeURLs() { for (const url of objectURLs) URL.revokeObjectURL(url); objectURLs = []; }
 function blobURL(blob) { const url = URL.createObjectURL(blob); objectURLs.push(url); return url; }
-const bookName=s=>({red:'赤',green:'緑',blue:'青'}[s.collection]||'');
+// Build the two edition controls together so an older cached page can
+// run the new module during a service worker update.
+const specialFilter = document.createElement('button');
+specialFilter.id = 'specialFilter';
+specialFilter.dataset.stars = '-1';
+specialFilter.setAttribute('aria-pressed', 'false');
+specialFilter.textContent = '● 特別版';
+specialFilter.hidden = true;
+document.querySelector('.filters').append(specialFilter);
+const songSubtitle = document.createElement('div');
+songSubtitle.id = 'songSubtitle';
+songSubtitle.hidden = true;
+$('songTitle').after(songSubtitle);
+const isSpecial = s => s.collection === 'special';
+const bookName = s => ({red:'赤',green:'緑',blue:'青',special:'特'}[s.collection]||'');
+const fullTitle = s => s.subtitle ? s.title + '（' + s.subtitle + '）' : s.title;
+const rating = s => isSpecial(s) ? '●' : '★'.repeat(s.stars);
 const scoreNumber=s=>bookName(s)+String(s.sourceNumber||s.id).padStart(2,'0');
 // Read the introduction from the private score so the offline copy and MSCZ agree.
 const introDialog = $('introDialog');
@@ -169,7 +185,7 @@ function setIntro(song, text = '') {
   if (introDialog.open) introDialog.close();
   $('openIntro').hidden = !text;
   $('introNumber').textContent = scoreNumber(song);
-  $('introTitle').textContent = song.title;
+  $('introTitle').textContent = fullTitle(song);
   $('introText').textContent = text;
 }
 $('openIntro').addEventListener('click', () => {
@@ -185,7 +201,16 @@ introDialog.addEventListener('click', e => {
 });
 function renderList() {
   const query = $('search').value.trim().normalize('NFKC').toLocaleLowerCase('ja');
-  const filtered = songs.filter(s => (!starFilter || s.stars === starFilter) && (!onlyFavorites || favorites.has(s.id)) && (bookName(s)+' '+s.title).normalize('NFKC').toLocaleLowerCase('ja').includes(query));
+  const special = songs.some(isSpecial);
+  specialFilter.hidden = !special;
+  if (!special && starFilter === -1) selectFilter(0);
+  const words = query.split(/\s+/);
+  const filtered = songs.filter(s => {
+    if (starFilter === -1 ? !isSpecial(s) : starFilter && s.stars !== starFilter) return false;
+    if (onlyFavorites && !favorites.has(s.id)) return false;
+    const text = [scoreNumber(s), fullTitle(s), s.keywords, isSpecial(s) ? '● 特別版' : ''].join(' ').normalize('NFKC').toLocaleLowerCase('ja');
+    return words.every(word => text.includes(word));
+  });
   $('savedSongCount').textContent = songs.length+' SCORES';
   $('songCount').textContent = `${filtered.length}曲 / 全${songs.length}曲`; $('songList').replaceChildren();
   for (const song of filtered) {
@@ -194,9 +219,17 @@ function renderList() {
     const info = document.createElement('span'); info.className = 'song-info';
     const title = document.createElement('span'); title.className = 'title'; title.textContent = song.title;
     const details = document.createElement('span'); details.className = 'details';
-    const stars = document.createElement('span'); stars.className = 'stars'; stars.textContent = '★'.repeat(song.stars);
+    const stars = document.createElement('span'); stars.className = 'stars'; stars.textContent = rating(song);
     const duration = document.createElement('span'); duration.textContent = `${time(song.duration)} · ${song.pages}ページ`;
-    details.append(stars, duration); info.append(title, details); b.append(num, info);
+    info.append(title);
+    if (song.subtitle) {
+      const subtitle = document.createElement('span');
+      subtitle.className = 'edition'; subtitle.textContent = song.subtitle; info.append(subtitle);
+    }
+    if (isSpecial(song)) {
+      b.classList.add('special'); stars.setAttribute('aria-label', '特別版');
+    }
+    details.append(stars, duration); info.append(details); b.append(num, info);
     if (favorites.has(song.id)) { const heart = document.createElement('span'); heart.className = 'heart'; heart.textContent = '♥'; b.append(heart); }
     b.addEventListener('click', () => selectSong(song)); $('songList').append(b);
   }
@@ -215,12 +248,18 @@ async function selectSong(song) {
   player.standalone.stop();pulseControls.reset();
   const id = ++requestId; ready = false; player.pause(); annotations.clear(); follower.clear(); selected = song; store.set('lastSong', song.id); showLibrary(false); renderList(); updateFavorite();
   $('play').disabled = true; $('status').textContent = '読み込み中'; $('songTitle').textContent = song.title; $('songNumber').textContent = `${scoreNumber(song)} / MY PIANO COLLECTION`;
+  songSubtitle.textContent = song.subtitle || '';
+  songSubtitle.hidden = !song.subtitle;
   $('reviewNotice').hidden=!['pending','inferred'].includes(song.reviewStatus);
-  $('reviewNotice').textContent=song.collection==='green' && song.reviewStatus==='inferred'
+  $('reviewNotice').textContent=isSpecial(song) && song.reviewStatus==='inferred'
+    ?'参考資料から採譜した練習用の楽譜です。音符や指番号に推定を含みます。'
+    :song.collection==='green' && song.reviewStatus==='inferred'
     ?'原本で読めない箇所は、同じフレーズや前後の音から補いました。'
     :song.reviewStatus==='inferred'?'原本で欠けている音符・指番号を参考動画から補完しています。欠損した歌詞は前後の文脈から補っています。':'原本との照合が未完了です。音符・リズム・指番号・歌詞には確認中の箇所があります。';
-  $('songMeta').textContent = `${bookName(song)?bookName(song)+'の楽譜　·　':''}難易度 ${'★'.repeat(song.stars)}　·　${song.pages}ページ　·　原本 p.${song.sourcePages.join('–')}`;
-  document.title = `${song.title} — わたしのピアノ`; $('duration').textContent = time(song.duration); $('currentTime').textContent = '0:00'; $('progress').value = 0;
+  $('songMeta').textContent = isSpecial(song)
+    ? '● 特別版　·　ドレミ付き　·　' + song.pages + 'ページ'
+    : `${bookName(song)?bookName(song)+'の楽譜　·　':''}難易度 ${'★'.repeat(song.stars)}　·　${song.pages}ページ　·　原本 p.${song.sourcePages.join('–')}`;
+  document.title = `${fullTitle(song)} — わたしのピアノ`; $('duration').textContent = time(song.duration); $('currentTime').textContent = '0:00'; $('progress').value = 0;
   $('repeat').value = 'off'; $('practiceHint').textContent = '速度を変えても、音程はそのまま。';
   const prefix = String(song.id).padStart(2, '0') + '/';
   try {
@@ -237,15 +276,15 @@ async function selectSong(song) {
     if(id!==requestId)return;
     setIntro(song,introduction);
     $('countIn').disabled=!measureTiming.length;
-    revokeURLs(); $('pdfLink').href = blobURL(pdf); $('msczLink').href = blobURL(mscz); $('msczLink').download = song.title + '.mscz';
+    revokeURLs(); $('pdfLink').href = blobURL(pdf); $('msczLink').href = blobURL(mscz); $('msczLink').download = fullTitle(song) + '.mscz';
     $('pageCount').textContent = `全${song.pages}ページ`; $('pageSelect').replaceChildren(); $('score').replaceChildren();
     for (let index=0;index<pages.length;index++) {
       const p=index+1, option=document.createElement('option');option.value=p;option.textContent=`${p} / ${song.pages}`;$('pageSelect').append(option);
       const page=document.createElement('div');page.className='score-page';page.id=`page-${p}`;
-      const img=document.createElement('img');img.src=blobURL(pages[index]);img.alt=`${song.title} 楽譜 ${p}ページ`;img.loading=p===1?'eager':'lazy';img.decoding='async';img.width=1839;img.height=2600;
+      const img=document.createElement('img');img.src=blobURL(pages[index]);img.alt=`${fullTitle(song)} 楽譜 ${p}ページ`;img.loading=p===1?'eager':'lazy';img.decoding='async';img.width=1839;img.height=2600;
       img.addEventListener('error',()=>{if(selected?.id===song.id)toast('譜面を表示できません。保存用ファイルから復元してください。');});
       const paper=document.createElement('div');paper.className='score-paper';paper.append(img);
-      const caption=document.createElement('div');caption.className='page-caption';caption.textContent=`${scoreNumber(song)} · ${song.title}　/　${p}`;page.append(paper,caption);$('score').append(page);
+      const caption=document.createElement('div');caption.className='page-caption';caption.textContent=`${scoreNumber(song)} · ${fullTitle(song)}　/　${p}`;page.append(paper,caption);$('score').append(page);
     }
     $('annotationNotice').hidden=!!song.annotationLayers;
     if(song.annotationLayers){
@@ -389,7 +428,16 @@ function updateTransport() {
   $('followNow').textContent = counting?`カウント ${counting.bar}/${counting.bars}小節 · ${counting.beat}/${counting.beats}拍`:`${$('measurePosition').textContent} · ${time(pos)}`;
 }
 $('search').addEventListener('input', renderList);
-document.querySelectorAll('[data-stars]').forEach(b => b.addEventListener('click', () => { starFilter = Number(b.dataset.stars); document.querySelectorAll('[data-stars]').forEach(x => { const on = x === b; x.classList.toggle('selected', on); x.setAttribute('aria-pressed', String(on)); }); renderList(); }));
+function selectFilter(value) {
+  starFilter = value;
+  for (const b of document.querySelectorAll('[data-stars]')) {
+    const on = Number(b.dataset.stars) === value;
+    b.classList.toggle('selected', on); b.setAttribute('aria-pressed', String(on));
+  }
+}
+document.querySelectorAll('[data-stars]').forEach(b => b.addEventListener('click', () => {
+  selectFilter(Number(b.dataset.stars)); renderList(); $('songList').scrollTop = 0;
+}));
 $('favoritesOnly').addEventListener('click', () => { onlyFavorites = !onlyFavorites; $('favoritesOnly').setAttribute('aria-pressed', String(onlyFavorites)); $('favoritesOnly').textContent = onlyFavorites ? '♥ お気に入り' : '♡ お気に入り'; renderList(); });
 $('favoriteButton').addEventListener('click', () => { if (!selected) return; if (favorites.has(selected.id)) favorites.delete(selected.id); else favorites.add(selected.id); store.set('favorites', [...favorites]); updateFavorite(); renderList(); });
 $('openLibrary').addEventListener('click', () => showLibrary(true)); $('closeLibrary').addEventListener('click', () => showLibrary(false)); $('backdrop').addEventListener('click', () => showLibrary(false));
@@ -574,7 +622,7 @@ const prepareShell=(async()=>{
     if (!existing?.active || existing.active.scriptURL!==new URL('./sw.js',import.meta.url).href) await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
     else existing.update().catch(()=>{});
     await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),120000))]);
-    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v50');
+    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v51');
     for(const file of ['index.html','app.js','library.js','player.js', 'metronome.js','pulse-controls.js','metronome-samples.js','mic-wait.js','mic-staff.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','measure-tap.js','annotations.js','horizontal.js','piano-roll.js','split-score.js','note-feedback.js','face-signal.js','face-camera.js','face-reader.js','face-roll.js','face-score.js','face-worker.js','mp-vision.js','mp-wasm.js','mp-vision.wasm','face_landmarker.task','MEDIAPIPE_LICENSE.txt','MEDIAPIPE_NOTICE.txt','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリ・音源・顔認識用のファイルが不足しています。オンラインで開き直してください。');
     offlineShellReady=true;const info=await metadata();if(info)$('storageState').textContent=`${info.songs.length}曲 保存済み · PCなしで使えます`;
     $('offlineHint').textContent='アプリ本体の保存は完了しています。保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';

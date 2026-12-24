@@ -34,6 +34,18 @@ export class PianoPlayer extends EventTarget {
   load(data,measureTiming=[],practiceNotes=data.notes) {
     this.standalone.stop();
     this.practiceNotes=practiceNotes;
+    // Keep both written hands for individual practice and key highlights.
+    // In two-hand playback a shared key sounds once, for the longer duration.
+    this.sharedKeys = new WeakMap();
+    const atPitch = new Map();
+    for (const n of data.notes) {
+      const prev = atPitch.get(n[2]);
+      if (prev && prev[0] === n[0] && prev[4] !== n[4]) {
+        const [keep, other] = prev[1] >= n[1] ? [prev, n] : [n, prev];
+        this.sharedKeys.set(other, keep[4]);
+      }
+      atPitch.set(n[2], n);
+    }
     this.pause(); this.notes = data.notes; this.duration = data.duration; this.base = 0; this.a = 0; this.b = this.duration; this.mode = 'off'; this.measureTiming=measureTiming;this.measureVisits=data.tracking?.measures||[];this.initialTempo=data.tempo||120;
     this.beats=beatTrack(this.measureVisits,measureTiming,this.duration,this.initialTempo);
     this.signal('change');
@@ -250,7 +262,8 @@ export class PianoPlayer extends EventTarget {
     }
   }
   sound(note, when, duration) {
-    if (duration <= 0) return;
+    const otherHand = this.sharedKeys?.get(note);
+    if (duration <= 0 || (otherHand !== undefined && !this.muted[otherHand])) return;
     const ctx = this.ctx, start = Math.max(ctx.currentTime, when), length = Math.max(.01, duration), end = start + length;
     const sample = this.samples.forNote(note[2]), source = ctx.createBufferSource(), gain = ctx.createGain();
     source.buffer = sample.buffer; source.playbackRate.value = sample.rate;

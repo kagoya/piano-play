@@ -676,3 +676,15 @@ body.face-menu #faceOpen{margin-right:auto}
 }
 @media(max-width:360px){#faceDialog.docked #faceReader .face-actions button,#faceDialog.docked #faceReader .face-actions select{font-size:11px;padding-inline:3px}}
 
+/* Keep editions legible in both the library drawer and the score header. */
+#specialFilter,.storage-editions{font-size:12px;letter-spacing:.02em;white-space:nowrap}
+#specialFilter:not(.selected){color:#77532d;border-color:#dac6a7;background:#fffaf0}
+.storage-editions{color:#77532d;margin:0 auto 0 10px}
+.song-item.special{min-height:64px;padding:5px 7px;gap:7px;margin:0}
+.song-item.special .title{font-size:13px;line-height:1.35}
+.song-item.special .details{margin-top:2px;font-size:11px;line-height:1.25}
+.song-item.special .num{font-size:15px;color:#77532d;font-variant-numeric:tabular-nums}
+.song-item.special .stars{font-size:11px;color:#865d2c}
+.song-item .edition{display:block;font-size:12px;font-weight:500;line-height:1.5;color:#705333;margin-top:1px;overflow-wrap:anywhere}
+#songSubtitle{font-size:clamp(15px,1.6vw,18px);font-weight:500;line-height:1.5;color:#705333;margin-top:4px}
+@media(max-width:410px){.storage-editions{font-size:10px;margin-left:4px}}

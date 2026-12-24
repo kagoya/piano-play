@@ -1,7 +1,7 @@
 import { FaceRoll } from './face-roll.js';
 import { FaceCamera } from './face-camera.js';
 import { FaceSignal, HeadCenter, headTarget, usesHead } from './face-signal.js';
-import { visitAt } from './follow.js';
+import { visitAt, barLabel } from './follow.js';
 import { bindScoreTap, printedMeasure, splitHit } from './measure-tap.js';
 
 const el=id=>document.getElementById(id);
@@ -465,10 +465,10 @@ export function setupFaceReader({player,follower,annotations,split,roll,store,sc
     if(steps.active){playMeasure(bar);return;}
     visit=visitAt(visits(),bar.t);page=bar.page-1;
     selectedBar=bar;rollIndex=follower.measures.indexOf(bar);
-    playHere.textContent='第'+bar.measure+'小節から'+(player.waitMode?'練習':'再生');
+    playHere.textContent=barLabel(bar)+'から'+(player.waitMode?'練習':'再生');
     playHere.hidden=false;
     gate.release();render();showNav();
-    announce('第'+bar.measure+'小節');
+    announce(barLabel(bar));
   },(e,held)=>{
     const x=e.clientX/innerWidth;
     if(!steps.active&&!held&&(x<.24||x>.76))turn(x<.24?-1:1);

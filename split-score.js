@@ -1,4 +1,4 @@
-import { visitAt, cursorAt, upperDirection } from './follow.js';
+import { visitAt, cursorAt, upperDirection, barLabel } from './follow.js';
 
 const NS='http://www.w3.org/2000/svg';
 function shape(tag,attrs){
@@ -214,7 +214,7 @@ export class SplitScore {
       this.cursor.setAttribute('y1',y);
       this.cursor.setAttribute('y2',row.bottom);
       this.mark.dataset.measure=m.measure;
-      f.label.textContent='第'+m.measure+'小節 · '+m.page+'ページ';
+      f.label.textContent=barLabel(m)+' · '+m.page+'ページ';
       document.getElementById('pageSelect').value=String(m.page);
     }
     const x=this.view.x+cursorAt(m,time)*this.view.w;
