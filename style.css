@@ -523,8 +523,8 @@ button.metronome b{font-size:11px;min-width:2.2em;letter-spacing:.02em}
 #rollStart{display:inline-flex;align-items:center;gap:6px;background:#f3f7fb;border-color:#afc6da;color:#203d54;font-weight:600;white-space:nowrap}
 #rollStart:enabled:hover{background:#e4eff9}
 body.rolling{overflow:hidden;overscroll-behavior:none;background:#191c22}
-body.rolling main,body.rolling #verticalModes,body.rolling #faceQuick{display:none}
-#pianoRoll{
+body.rolling main,body.rolling #verticalModes{display:none}
+.piano-roll{
   position:fixed;inset:0;height:100vh;height:100dvh;
   padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   display:grid;grid-template-rows:clamp(41%,29vw,46%) minmax(0,1fr);
@@ -541,9 +541,9 @@ body.rolling main,body.rolling #verticalModes,body.rolling #faceQuick{display:no
 .roll-tag:before{content:'‹';margin-right:.4em}
 .roll-measure{fill:#afe3ff;fill-opacity:.62}
 .roll-cursor{stroke:#069fea;stroke-width:clamp(6px,1vw,16px);stroke-opacity:.59;vector-effect:non-scaling-stroke}
-#pianoRoll .Fingering{fill:var(--finger-ink)}
-#pianoRoll .Solfege{fill:var(--solfege-ink)}
-#pianoRoll.no-fingers .Fingering,#pianoRoll.no-solfege .Solfege{display:none}
+.piano-roll .Fingering{fill:var(--finger-ink)}
+.piano-roll .Solfege{fill:var(--solfege-ink)}
+.piano-roll.no-fingers .Fingering,.piano-roll.no-solfege .Solfege{display:none}
 .roll-stage canvas{position:absolute;inset:0;display:block;width:100%;height:100%}
 .roll-legend{position:absolute;left:9px;bottom:47%;display:flex;gap:11px;color:#eef1f7;font-size:clamp(10px,1vw,13px);font-weight:600;align-items:center;text-shadow:0 1px 2px #000;pointer-events:none}
 .roll-legend span{display:flex;align-items:center;gap:4px}
@@ -565,5 +565,55 @@ body.rolling.score-only #micBadge,body.rolling.score-only:not(.horizontal) #scor
 
 .roll-now,.roll-preview{display:grid;place-items:center}
 .roll-legend{bottom:calc(var(--keys) + 9px);font-variant-numeric:tabular-nums}
-#pianoRoll .roll-score .mic-note-hit,#pianoRoll .roll-score .mic-note-held{fill:#00884d;stroke:#00884d}
-#pianoRoll:has(.roll-preview:not([hidden])) .roll-now{background:white}
+.piano-roll .roll-score .mic-note-hit,.piano-roll .roll-score .mic-note-held{fill:#00884d;stroke:#00884d}
+.piano-roll:has(.roll-preview:not([hidden])) .roll-now{background:white}
+
+/* Keep the music full width. The face controls sit between the staff and
+   the note lanes, outside the playable area and the keyboard. */
+#faceRollHint{color:#264465;font-size:13px;line-height:1.6;margin:8px 0 0}
+#faceReader.roll-reading{
+  display:grid;grid-template-rows:clamp(41%,29vw,46%) 46px minmax(0,1fr);
+  background:#191c22;overflow:hidden;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)
+}
+#faceReader.roll-reading #faceRoll{display:contents}
+#faceRoll .roll-score{grid-row:1}
+#faceRoll .roll-stage{grid-row:3}
+#faceReader.roll-reading .face-top{
+  position:relative;inset:auto;grid-row:2;min-width:0;
+  grid-template-columns:minmax(0,1fr) auto minmax(max-content,1fr);
+  background:#263140;color:#fff;gap:8px;align-items:center;padding:0 10px
+}
+#faceReader.roll-reading .face-top [data-pulse=reader]{display:none}
+#faceReader.roll-reading #faceSettings{color:#ebeff4;padding-left:5px}
+#faceReader.roll-reading #faceSettings i{box-shadow:0 0 0 3px #ffffff18}
+#faceReader.roll-reading .face-top button,#faceReader.roll-reading #faceSpeed{
+  height:35px;min-height:35px;min-width:0;font-size:13px;padding:0 10px;white-space:nowrap;
+  font-variant-numeric:tabular-nums;border:none;border-radius:8px
+}
+#faceReader.roll-reading #faceStepState{background:#384e66;color:white;font-weight:600;min-width:205px;opacity:1}
+#faceReader.roll-reading #faceStepState[data-state=queued]{background:#c7f4d4;color:#164426}
+#faceReader.roll-reading #faceStepState[data-state=waiting]{background:#ffda95;color:#493109}
+#faceReader.roll-reading .face-actions{gap:6px;pointer-events:auto}
+#faceReader.roll-reading #facePiano,#faceReader.roll-reading #faceSpeed,#faceReader.roll-reading #faceBeginning{background:#405066;color:white}
+#faceReader.roll-reading #facePiano[aria-pressed=false]{color:#d1dbe7;background:transparent;box-shadow:inset 0 0 0 1px #677585}
+#faceSpeed{width:auto;cursor:pointer;pointer-events:auto}
+#faceReader.roll-reading #faceEnd{color:#20334a;background:#f0f6ff}
+#faceReader.roll-reading #faceNav{bottom:27%;z-index:4;background:#182537f5}
+@media(max-height:540px),(max-width:850px){
+  #faceReader.roll-reading{grid-template-rows:clamp(41%,29vw,46%) 40px minmax(0,1fr)}
+  #faceReader.roll-reading .face-top{padding:0 6px;gap:4px}
+  #faceReader.roll-reading .face-actions{gap:4px}
+  #faceReader.roll-reading .face-top button,#faceReader.roll-reading #faceSpeed{padding:0 7px;font-size:12px;height:32px;min-height:32px}
+  #faceReader.roll-reading #faceStepState{min-width:0}
+  #faceRollHint{margin:0;font-size:12px}
+}
+@media(max-width:600px){
+  #faceReader.roll-reading{grid-template-rows:38% 78px minmax(0,1fr)}
+  #faceReader.roll-reading .face-top{grid-template-columns:minmax(0,1fr) auto}
+  #faceReader.roll-reading .face-actions{grid-column:1/-1;justify-self:center}
+  #faceReader.roll-reading #faceNav{padding:5px;font-size:12px}
+  #faceReader.roll-reading #faceNav button{padding:6px;font-size:12px;min-width:0}
+  #faceReader.roll-reading #facePage{display:none}
+}
+

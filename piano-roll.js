@@ -91,7 +91,8 @@ function shape(tag,name){
 }
 
 export class PianoRoll {
-  constructor(root,split,player){
+  constructor(root,split,player,{local=false}={}){
+    this.local=local;
     this.root=root;this.split=split;this.follower=split.follower;this.player=player;
     this.sheet=root.querySelector('.roll-score');
     this.now=root.querySelector('.roll-now');
@@ -217,8 +218,10 @@ export class PianoRoll {
       this.cursor.setAttribute('y1',row.first);this.cursor.setAttribute('y2',row.last);
       this.view=v;
       this.showNext(advance(f.measures,f.visits,i,this.start,this.end),left);
-      f.label.textContent='第'+m.measure+'小節 · '+m.page+'ページ';
-      document.getElementById('pageSelect').value=String(m.page);
+      if(!this.local){
+        f.label.textContent='第'+m.measure+'小節 · '+m.page+'ページ';
+        document.getElementById('pageSelect').value=String(m.page);
+      }
     }
     const x=this.view.x+cursorAt(m,pos)*this.view.w;
     this.cursor.setAttribute('x1',x);this.cursor.setAttribute('x2',x);
@@ -254,7 +257,7 @@ export class PianoRoll {
     if(!w||!h)return;
     const counting=p.countInState;
     const anchor=p.waitMode?p.waitPractice.start:p.anchor;
-    const lead=p.playing&&p.ctx?Math.max(0,anchor-p.ctx.currentTime)*p.rate:0;
+    const lead=p.playing&&(p.ctx||this.local)?Math.max(0,anchor-(p.ctx?.currentTime??p.now))*p.rate:0;
     const lit=new Map(),bars=[],mic=p.waitPractice;
     const hand=p.waitMode?mic.hand:'both';
     const matched=p.waitMode?new Set([...(mic.feedback?.notes||[]),...mic.heldNotes]):null;
@@ -290,7 +293,7 @@ export class PianoRoll {
         const y=line-(Math.max(n.t,base)-base+delay)*scale;
         const top=line-(Math.min(n.end,end)-base+delay)*scale;
         const pending=p.waitMode&&mic.clock?.target?.notes.includes(n.source);
-        const down=!counting&&!delay&&(n.t<=base+.00001||pending&&mic.clock.target.t<=base+.00001);
+        const down=!p.preparing&&!p.waiting&&!counting&&!delay&&(n.t<=base+.00001||pending&&mic.clock.target.t<=base+.00001);
         if(down&&(!p.waitMode||pending||matched.has(n.source))){
           if(!lit.has(n.pitch))lit.set(n.pitch,[]);
           lit.get(n.pitch).push({n,waiting:p.waitMode&&!matched.has(n.source)});

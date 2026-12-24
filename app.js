@@ -152,7 +152,7 @@ function setFaceRepeat(enabled){
     else $(id).removeAttribute('title');
   }
 }
-const faceReader=setupFaceReader({player,follower,annotations,split,store,onClose:setFaceRepeat,onPlayBar:bar=>playBar(bar,true)});
+const faceReader=setupFaceReader({player,follower,annotations,split,roll,store,onClose:setFaceRepeat,onPlayBar:bar=>playBar(bar,true)});
 let objectURLs = [];
 function revokeURLs() { for (const url of objectURLs) URL.revokeObjectURL(url); objectURLs = []; }
 function blobURL(blob) { const url = URL.createObjectURL(blob); objectURLs.push(url); return url; }
@@ -562,8 +562,8 @@ const prepareShell=(async()=>{
     if (!existing?.active || existing.active.scriptURL!==new URL('./sw.js',import.meta.url).href) await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
     else existing.update().catch(()=>{});
     await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),120000))]);
-    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v48');
-    for(const file of ['index.html','app.js','library.js','player.js', 'metronome.js','pulse-controls.js','metronome-samples.js','mic-wait.js','mic-staff.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','measure-tap.js','annotations.js','horizontal.js','piano-roll.js','split-score.js','note-feedback.js','face-signal.js','face-camera.js','face-reader.js','face-worker.js','mp-vision.js','mp-wasm.js','mp-vision.wasm','face_landmarker.task','MEDIAPIPE_LICENSE.txt','MEDIAPIPE_NOTICE.txt','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリ・音源・顔認識用のファイルが不足しています。オンラインで開き直してください。');
+    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v49');
+    for(const file of ['index.html','app.js','library.js','player.js', 'metronome.js','pulse-controls.js','metronome-samples.js','mic-wait.js','mic-staff.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','measure-tap.js','annotations.js','horizontal.js','piano-roll.js','split-score.js','note-feedback.js','face-signal.js','face-camera.js','face-reader.js','face-roll.js','face-worker.js','mp-vision.js','mp-wasm.js','mp-vision.wasm','face_landmarker.task','MEDIAPIPE_LICENSE.txt','MEDIAPIPE_NOTICE.txt','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href)))throw new Error('アプリ・音源・顔認識用のファイルが不足しています。オンラインで開き直してください。');
     offlineShellReady=true;const info=await metadata();if(info)$('storageState').textContent=`${info.songs.length}曲 保存済み · PCなしで使えます`;
     $('offlineHint').textContent='アプリ本体の保存は完了しています。保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';
   }catch(e){$('offlineHint').textContent=e.message;$('storageState').textContent='オフライン準備が未完了です';}

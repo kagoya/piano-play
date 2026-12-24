@@ -71,7 +71,7 @@ export class FaceSignal {
     this.armed=false;
     this.openUntil=-Infinity;
   }
-  read(scores,now,{mode='both',hold=200,easy=false,reverse=false,openNext=true}={}){
+  read(scores,now,{mode='both',hold=200,easy=false,reverse=false,openNext=true,interval=2000}={}){
     const previous=this.last;
     this.last=now;
     if(now-previous>320||now<=previous)this.release();
@@ -107,7 +107,7 @@ export class FaceSignal {
     const direction=kind==='open'?1:reverse?-side:side;
     if(progress<1)return {state:'hold',kind,side,direction,progress};
     this.release();
-    this.cooldown=now+2000;
+    this.cooldown=now+interval;
     return {state:'turn',kind,side,direction,progress:1};
   }
 }

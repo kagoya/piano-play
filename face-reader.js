@@ -1,3 +1,4 @@
+import { FaceRoll } from './face-roll.js';
 import { FaceCamera } from './face-camera.js';
 import { FaceSignal, HeadCenter, headTarget, usesHead } from './face-signal.js';
 import { visitAt } from './follow.js';
@@ -17,10 +18,12 @@ function fittedBox(node,width,height){
 
 // A tap moves the reading position. Only the explicit start button hands
 // the selected bar back to the player and closes the camera.
-export function setupFaceReader({player,follower,annotations,split,store,onClose,onPlayBar}){
+export function setupFaceReader({player,follower,annotations,split,roll,store,onClose,onPlayBar}){
   const dialog=el('faceDialog'),reader=el('faceReader'),paper=el('facePaper'),halves=el('faceHalves');
   const marker=el('faceRowMarker'),one=el('faceOne'),groupButton=el('faceGroup');
   const barMarker=el('faceBarMarker'),playHere=el('facePlayHere');
+  const steps=new FaceRoll({player,roll,split,annotations,store});
+  let rollIndex=0;
   let selectedBar=null;
   function clearBar(){
     selectedBar=null;barMarker.hidden=true;playHere.hidden=true;
@@ -35,14 +38,16 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
   let lastYaw=null;
   let camera=null,ready=false,images=[],page=0,visit=0,size=1,lastLayout=null;
   let navTimer,noticeUntil=0,trialUntil=0;
-  const prefs=()=>({mode:method.value,hold:Number(hold.value),easy:easy.checked,reverse:reverse.checked,openNext:jaw.checked});
+  const prefs=()=>({mode:method.value,hold:Number(hold.value),easy:easy.checked,reverse:reverse.checked,openNext:jaw.checked,interval:layout.value==='roll'?1000:2000});
   function guide(){
-    const head=usesHead(method.value);
+    const head=usesHead(method.value),rolling=layout.value==='roll';
+    el('faceRollHint').hidden=!rolling;
+    label('faceStart',rolling?'小節再生を始める':lastLayout?'譜めくりに戻る':'譜めくりを始める');
     const what={eyes:'片目を閉じます。',mouth:'口を片側に寄せます。',both:'片目を閉じるか、口を片側に寄せます。',
       head:'正面から左右に約'+headTarget(easy.checked)+'°顔を向けます。',
       all:'顔を約'+headTarget(easy.checked)+'°横に向けるか、ウィンクや口を寄せる動きで操作します。'}[method.value];
     label('faceGuide',what+(reverse.checked?'左で次へ、右で前へ。':'右で次へ、左で前へ。')+
-      (jaw.checked?'口を開けると常に次へ。口を閉じて':'元に戻して')+'2秒あけます。');
+      (jaw.checked?'口を開けると常に次へ。口を閉じて':'元に戻して')+(rolling?'1秒':'2秒')+'あけます。');
     el('faceJawHint').hidden=!jaw.checked;
     align.hidden=!head||!ready;
     label('faceLeft',reverse.checked?'左で次へ':'左で前へ');
@@ -92,12 +97,18 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
     resetStatus(message);
   }
   function settings(){
+    if(steps.active){
+      rollIndex=steps.clock.index;
+      visit=visitAt(visits(),steps.bar.t);
+      page=steps.bar.page-1;
+      steps.close();
+    }
     clearBar();
     gate.release();trialUntil=0;
     clearTimeout(navTimer);
     dialog.classList.remove('reading');
     reader.hidden=true;
-    label('faceStart',lastLayout?'譜めくりに戻る':'譜めくりを始める');
+    guide();
     dialog.scrollTop=0;
   }
   function close(){
@@ -130,8 +141,12 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
     if(chosenPage&&chosenPage!==current?.page)visit=null;
     const canSplit=!!(ms.length&&annotations.pages.length);
     layout.querySelector('[value="split"]').disabled=!canSplit;
-    layout.value=canSplit&&store.get(layoutKey,'split')!=='page'?'split':'page';
-    guide();settings();resetStatus();
+    layout.querySelector('[value="roll"]').disabled=!roll.available;
+    const saved=roll.active?'roll':store.get(layoutKey,'split');
+    layout.value=saved==='roll'&&roll.available?'roll':canSplit&&saved!=='page'?'split':'page';
+    rollIndex=ms.length?visitAt(ms,pos):0;
+    if(chosenPage&&chosenPage!==current?.page)rollIndex=Math.max(0,ms.findIndex(m=>m.page===chosenPage));
+    settings();resetStatus();
     dialog.showModal();
   }
   function showNav(){
@@ -150,9 +165,9 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
   const stepping=()=>byRow&&visit>=0&&!!rowAt(visit);
   const total=()=>stepping()?visits().length:lastLayout==='split'?Math.ceil(visits().length/size):images.length;
   const index=()=>stepping()?visit:lastLayout==='split'?Math.floor(visit/size):page;
-  const atEnd=()=>index()>=total()-1;
+  const atEnd=()=>steps.active?steps.last:lastLayout==='roll'?rollIndex===follower.measures.length-1:index()>=total()-1;
   function markRow(){
-    if(reader.hidden)return;
+    if(reader.hidden||steps.active)return;
     barMarker.hidden=true;
     const row=rowAt(visit),useSplit=lastLayout==='split';
     const node=useSplit?halves.querySelector('[data-visit="'+visit+'"]'):paper.firstElementChild;
@@ -210,6 +225,7 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
     reader.classList.toggle('reading-lower',rect.y+rect.h/2>area.top+area.height/2);
   }
   function render(){
+    if(steps.active){steps.resize();return;}
     const useSplit=lastLayout==='split';
     paper.hidden=useSplit;halves.hidden=!useSplit;
     if(useSplit){
@@ -254,16 +270,18 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
   function returnToBeginning(){
     if(!ready||reader.hidden)return;
     clearBar();
-    page=0;visit=0;
+    page=0;visit=0;rollIndex=0;
     // Keep the camera alignment and the delay after a recognized gesture.
     // A held turn must not advance the first row of the next pass.
     gate.release();
     clearTimeout(navTimer);
     el('faceNav').hidden=true;
-    render();
+    if(steps.active)steps.play(0,true);
+    else render();
     announce('最初に戻りました');
   }
   function turn(direction){
+    if(steps.active){steps.move(direction);return;}
     const next=index()+direction;
     if(next<0||next>=total()){
       announce(next<0?'最初の譜面です':'最後の譜面です');return;
@@ -293,13 +311,13 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
     const restore=result.closeMouth?'口を閉じてください':head?'正面に戻してください':'一度表情を戻してください';
     if(!reader.hidden){
       if(state==='turn'){
-        if(direction>0&&atEnd())returnToBeginning();
+        if(!steps.active&&direction>0&&atEnd())returnToBeginning();
         else turn(direction);
       }else if(time>=noticeUntil){
         const last=atEnd();
         const action=direction<0?'前へ':last?'最初へ':'次へ';
         label('faceLive',!data?'顔を確認中':calibrating?'正面を向いてください':state==='center'?restore:
-          state==='hold'?(kind==='open'?'口で'+action:side>0?action+' →':'← '+action):last?'次で最初へ':'顔で譜めくり');
+          state==='hold'?(kind==='open'?'口で'+action:side>0?action+' →':'← '+action):last?'次で最初へ':steps.active?'顔で小節送り':'顔で譜めくり');
       }
       return;
     }
@@ -341,7 +359,7 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
     if(!ready)return;
     if(follower.measures.length&&annotations.pages.length){
       try{split.prepare(annotations.pages);}catch(e){
-        if(layout.value==='split'){label('faceResult',e.message);return;}
+        if(layout.value!=='page'){label('faceResult',e.message);return;}
       }
     }
     if(!rowAt(visit)||rowAt(visit).page!==page+1)visit=firstOnPage();
@@ -354,12 +372,28 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
       halves.style.setProperty('--solfege-ink',annotations.solfegeColor);
     }
     if(rowAt(visit))page=rowAt(visit).page-1;
+    const rolling=layout.value==='roll';
+    if(rolling&&lastLayout!=='roll'){
+      const row=visits()[visit],bars=follower.measures;
+      if(row&&visitAt(visits(),bars[rollIndex].t)!==visit)rollIndex=visitAt(bars,row.t);
+    }
     lastLayout=layout.value;
+    reader.classList.toggle('roll-reading',rolling);
+    for(const id of ['faceStepState','facePiano','faceSpeed','faceReplay'])el(id).hidden=!rolling;
+    el('facePrev').disabled=false;el('faceNext').disabled=false;
+    label('faceNext','次へ →');
     gate.reset();noticeUntil=0;
     label('faceLive','顔を確認中');
     dialog.classList.add('reading');reader.hidden=false;
     dialog.scrollTop=0;
-    render();showNav();
+    if(rolling){
+      marker.hidden=barMarker.hidden=paper.hidden=halves.hidden=el('faceUnit').hidden=el('faceNav').hidden=true;
+      reader.classList.remove('reading-lower');
+      steps.open(rollIndex).catch(e=>{
+        if(!steps.active)return;
+        settings();label('faceResult',e.message);
+      });
+    }else{render();showNav();}
     el('faceSettings').focus({preventScroll:true});
   }
   start.addEventListener('click',startReading);
@@ -383,6 +417,7 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
   });
   bindScoreTap(reader,e=>{
     if(!ready||reader.hidden)return null;
+    if(steps.active)return steps.hit(e);
     if(lastLayout==='split')return splitHit(halves,split,player,e);
     const image=paper.firstElementChild;
     if(!image?.naturalWidth)return null;
@@ -392,21 +427,24 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
       current?.t??player.position,current,player.mode==='ab'?player:null);
   },bar=>{
     if(!ready||reader.hidden||!follower.measures.includes(bar))return;
+    if(steps.active){
+      gate.release();steps.play(follower.measures.indexOf(bar));el('faceNav').hidden=true;return;
+    }
     visit=visitAt(visits(),bar.t);page=bar.page-1;
-    selectedBar=bar;
+    selectedBar=bar;rollIndex=follower.measures.indexOf(bar);
     playHere.textContent='第'+bar.measure+'小節から'+(player.waitMode?'練習':'再生');
     playHere.hidden=false;
     gate.release();render();showNav();
     announce('第'+bar.measure+'小節');
   },(e,held)=>{
     const x=e.clientX/innerWidth;
-    if(!held&&(x<.24||x>.76))turn(x<.24?-1:1);
+    if(!steps.active&&!held&&(x<.24||x>.76))turn(x<.24?-1:1);
     else if(el('faceNav').hidden)showNav();
     else el('faceNav').hidden=true;
   });
   dialog.addEventListener('keydown',e=>{
     e.stopPropagation();
-    if(!reader.hidden&&['ArrowRight','ArrowLeft'].includes(e.key)){
+    if(!reader.hidden&&e.target.tagName!=='SELECT'&&['ArrowRight','ArrowLeft'].includes(e.key)){
       e.preventDefault();if(!e.repeat)turn(e.key==='ArrowRight'?1:-1);
     }
   });
@@ -419,7 +457,7 @@ export function setupFaceReader({player,follower,annotations,split,store,onClose
     async fromBeginning(){
       if(dialog.open)return;
       open();
-      page=0;visit=0;
+      page=0;visit=0;rollIndex=0;
       if(await startCamera())startReading();
     }
   };
