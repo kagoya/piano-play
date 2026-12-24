@@ -1,4 +1,4 @@
-import { inflateRaw } from './pako-inflate.js';
+import { inflateScore } from './pako-inflate.js?release=53';
 
 // Read only the unencrypted XML entry; no score contents are sent anywhere.
 export function scoreXML(bytes) {
@@ -13,13 +13,11 @@ export function scoreXML(bytes) {
     const flags=view.getUint16(offset+8,true),method=view.getUint16(offset+10,true),size=view.getUint32(offset+20,true),original=view.getUint32(offset+24,true);
     const nameLength=view.getUint16(offset+28,true),extra=view.getUint16(offset+30,true),comment=view.getUint16(offset+32,true),local=view.getUint32(offset+42,true);
     const name=new TextDecoder().decode(bytes.subarray(offset+46,offset+46+nameLength));
-    if(name.endsWith('.mscx')){
+    if(/^[^/\\]+\.mscx$/i.test(name)){
       if(flags&1||original>8*1024*1024||local+30>bytes.length||view.getUint32(local,true)!==0x04034b50)throw new Error('楽譜の拍子情報を読み取れません。');
       const start=local+30+view.getUint16(local+26,true)+view.getUint16(local+28,true);
       if(start+size>bytes.length)throw new Error('楽譜ファイルが破損しています。');
-      const raw=bytes.subarray(start,start+size),result=method===0?raw:method===8?inflateRaw(raw):null;
-      if(!result||result.length!==original)throw new Error('楽譜の展開に失敗しました。');
-      return new TextDecoder().decode(result);
+      return decodeScore(bytes,start,size,method,original,view.getUint32(offset+16,true));
     }
     offset+=46+nameLength+extra+comment;
   }
@@ -71,4 +69,38 @@ export function countInPlan(bars,rate,timing,followMark=false) {
   const {count:beats,seconds}=beatPattern(timing,followMark);
   const beatSeconds=seconds/rate;
   return {bars,beats,meterBeats,unit,bpm,beatSeconds,totalBeats:bars*beats,duration:bars*beats*beatSeconds};
+}
+
+
+function decodeScore(bytes,start,size,method,original,checksum) {
+  if(!original||original>8*1024*1024||start+size>bytes.length) throw Error('楽譜データの容量を確認してください。');
+  const raw=bytes.subarray(start,start+size),result=method===0?raw:method===8?inflateScore(raw,original):null;
+  if(!result||result.length!==original)throw new Error('楽譜の展開に失敗しました。');
+  // Check the score entry itself. Attachments and embedded part scores are never opened.
+  let crc = -1;
+  for (const byte of result) {
+    crc ^= byte;
+    for(let bit=0;bit<8;bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  }
+  if ((~crc >>> 0) !== checksum) throw Error('楽譜ファイルが破損しています。');
+  const xml = new TextDecoder('utf-8',{fatal:true}).decode(result);
+  if (/<!DOCTYPE|<!ENTITY|<\?xml-stylesheet/i.test(xml)) throw Error('この楽譜のXML形式には対応していません。');
+  return xml;
+}
+
+// If only the ZIP directory or preview was lost, accept a complete master
+// entry after checking both the original length and its independent CRC.
+export function recoverScoreXML(bytes){
+  const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  let i=0;
+  for(let n=0;n<1000&&i+30<=bytes.length&&v.getUint32(i,true)===0x04034b50;n++){
+    const flags=v.getUint16(i+6,true),size=v.getUint32(i+18,true);
+    const len=v.getUint16(i+26,true),start=i+30+len+v.getUint16(i+28,true);
+    if((flags&9)||start+size>bytes.length)break;
+    const name=new TextDecoder().decode(bytes.subarray(i+30,i+30+len));
+    if(/^[^/\\]+\.mscx$/i.test(name))
+      return decodeScore(bytes,start,size,v.getUint16(i+8,true),v.getUint32(i+22,true),v.getUint32(i+14,true));
+    i=start+size;
+  }
+  throw Error('MSCZの本体を復元できません。別のコピー、またはMuseScoreで保存し直したファイルを選んでください。');
 }

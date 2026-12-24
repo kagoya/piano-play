@@ -39,7 +39,7 @@ function readSystems(root) {
     }
     for (const el of page.children) {
       const kind = el.getAttribute('class');
-      if (!kind || omitted.has(kind) || !['path','polyline'].includes(el.localName)) continue;
+      if (!kind || omitted.has(kind) || !['path','polyline','text'].includes(el.localName)) continue;
       const box = el.getBBox();
       let {x,y,width,height} = box;
       if (el.hasAttribute('transform')) {

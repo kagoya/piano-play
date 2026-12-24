@@ -1,4 +1,4 @@
-// piano-release-52
+// piano-release-53
 // Scores never leave this device. IndexedDB stores blobs; no upload endpoint.
 import { validateTracking } from './follow.js';
 const NAME = 'piano-library:' + new URL('./', import.meta.url).pathname + ':v1';
@@ -14,8 +14,16 @@ export function database() {
   return pendingDB;
 }
 function read(store, key) { return database().then(db => new Promise((resolve, reject) => { const r = db.transaction(store).objectStore(store).get(key); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); })); }
-export const metadata = () => read('meta', 'library');
-export async function asset(key) { const value = await read('assets', key); if (!value?.blob) throw new Error('保存データが見つかりません。「曲を保存・更新」から読み込み直してください。'); return value.blob; }
+const baseInfo = () => read('meta','library');
+const userInfo = () => read('meta','mscz-index');
+export const isLocal = song => song?.collection === 'mscz';
+export const removedCount = async () => Object.keys(await read('meta','excluded')||{}).length;
+export async function metadata(){
+  const [base,extra]=await Promise.all([baseInfo(),userInfo()]);
+  const songs=[...(base?.songs||[]),...(extra?.songs||[])];
+  return songs.length?{...base,songs}:null;
+}
+export async function asset(key) { const value = await read('assets', key); if(value?.data instanceof Uint8Array)return new Blob([value.data],{type:value.mime}); if (!value?.blob) throw new Error('保存データが見つかりません。「曲を保存・更新」から読み込み直してください。'); return value.blob; }
 export async function jsonAsset(key) { return JSON.parse(await (await asset(key)).text()); }
 export function requiredAssets(songs) {
   const result = new Map();
@@ -55,7 +63,7 @@ export function validateManifest(input) {
   if (total > 150 * 1024 * 1024) throw new Error('保存データが大きすぎます。');
   return { songs: songs.sort((a, b) => (a.stars || 6) - (b.stars || 6) || a.id - b.id), required, total };
 }
-function checkNotes(value, song) {
+export function checkNotes(value, song) {
   validateTracking(value.tracking, value.duration, song.pages);
   if (!Number.isFinite(value.duration) || Math.abs(value.duration - song.duration) > .01 || !Array.isArray(value.notes) || !value.notes.length || value.notes.length > 100000) throw new Error('再生データが正しくありません。');
   let previous = -1;
@@ -64,7 +72,7 @@ function checkNotes(value, song) {
     previous = n[0];
   }
 }
-export async function importLibrary(file, onProgress = () => {}) {
+export async function importLibrary(file, onProgress = () => {}, restore = false) {
   if (!file || file.size > 200 * 1024 * 1024) throw new Error('正しい保存用ファイルを選んでください（200MBまで）。');
   let input;
   try { input = JSON.parse(await file.text()); } catch { throw new Error('ファイルを読み取れません。34曲・77曲・88曲・160曲・166曲の保存用ファイルを選んでください。'); }
@@ -83,7 +91,9 @@ export async function importLibrary(file, onProgress = () => {}) {
     if (raw.length !== entry.size) throw new Error('保存データの長さが一致しません。');
     if (entry.mime === 'application/json') checkNotes(JSON.parse(new TextDecoder().decode(raw)), songs.find(s => s.id === Number(entry.key.split('/')[0])));
     if (entry.mime === 'image/webp' && (new TextDecoder().decode(raw.slice(0, 4)) !== 'RIFF' || new TextDecoder().decode(raw.slice(8, 12)) !== 'WEBP')) throw new Error('譜面画像が破損しています。');
-    records.push({ key: entry.key, blob: new Blob([raw], { type: required.get(entry.key) }) });
+    // Keep picker-independent binary data. WebKit can reject large transactions
+    // of Blob objects even when there is ample space. asset() also reads v52 blobs.
+    records.push({key:entry.key, data:raw, mime:required.get(entry.key)});
     onProgress(records.length, input.assets.length);
     if (records.length % 6 === 0) await new Promise(resolve => setTimeout(resolve, 0));
   }
@@ -93,14 +103,112 @@ export async function importLibrary(file, onProgress = () => {}) {
   await new Promise((resolve, reject) => {
     const tx = db.transaction(['assets', 'meta'], 'readwrite'), assets = tx.objectStore('assets');
     tx.oncomplete = resolve; tx.onerror = () => reject(new Error('端末に保存できません。空き容量を確認してください。以前のデータは変更していません。')); tx.onabort = tx.onerror;
-    assets.clear(); for (const record of records) assets.put(record); tx.objectStore('meta').put(info, 'library');
+    // A package refresh only replaces the package. Keep direct imports
+    // and respect explicit deletions, even across later package updates.
+    const meta=tx.objectStore('meta'),excluded=meta.get('excluded');
+    excluded.onsuccess=()=>{
+      const skip=excluded.result||{};
+      if(restore)for(const s of songs)delete skip[s.id];
+      info.songs=songs.filter(s=>skip[s.id]!==s.title);
+      const keep=requiredAssets(info.songs);
+      assets.clear();info.bytes=0;info.assetCount=keep.size;
+      for(const record of records)if(keep.has(record.key)){
+        assets.put(record);info.bytes+=record.data.byteLength;
+      }
+      meta.put(skip,'excluded');
+      if(info.songs.length)meta.put(info,'library');else meta.delete('library');
+    };
   });
   return info;
 }
 export async function verifyStored() {
-  const info = await metadata(); if (!info) return null;
+  const info = await baseInfo(); if (!info) return metadata();
   const db = await database();
   const keys = await new Promise((resolve, reject) => { const r = db.transaction('assets').objectStore('assets').getAllKeys(); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
   const required = requiredAssets(info.songs); if (keys.length !== required.size || keys.some(k => !required.has(k))) throw new Error('保存データが不足しています。34曲・77曲・88曲・160曲・166曲の保存用ファイルを読み込み直してください。');
-  return info;
+  return metadata();
 }
+
+// Direct imports use their own numeric IDs and separate records in the
+// existing meta store. No version upgrade or migration of large files.
+const localKey = id => 'mscz/'+id;
+export async function localRecord(id){
+  const record=await read('meta',localKey(id));
+  if(record){
+    if(record.original)record.original=new Blob([record.original],{type:'application/octet-stream'});
+    if(Array.isArray(record.pages))record.pages=record.pages.map(p=>new Blob([p],{type:'image/svg+xml'}));
+  }
+  return record;
+}
+async function changeSongs(action){
+  const db=await database();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction(['meta','assets'],'readwrite');
+    const meta=tx.objectStore('meta'),assets=tx.objectStore('assets');
+    let result,error;
+    tx.oncomplete=()=>resolve(result);
+    tx.onabort=()=>reject(error||Error('保存できませんでした。端末の空き容量をご確認ください。元のデータは保持されています。'));
+    const a=meta.get('library'),b=meta.get('mscz-index'),c=meta.get('excluded');
+    c.onsuccess=()=>{
+      try{result=action(meta,assets,a.result,b.result||{next:1,songs:[]},c.result||{});}
+      catch(e){error=e;tx.abort();}
+    };
+  });
+}
+
+export async function storeLocal(record,replace){
+  // Do not depend on a temporary file URL supplied by the iOS Files picker.
+  // Save detached bytes, including for the SVGs, before creating the transaction.
+  const original=await record.original.arrayBuffer();
+  const pages=await Promise.all(record.pages.map(page=>page.arrayBuffer()));
+  return changeSongs((meta,assets,base,index)=>{
+    const song=record.song;
+    const duplicate=index.songs.find(s=>s.hash===song.hash&&s.id!==replace?.id);
+    if(duplicate)return {song:duplicate,duplicate:true};
+    if(replace){
+      const i=index.songs.findIndex(s=>s.id===replace.id&&s.hash===replace.hash);
+      if(i<0)throw Error('この曲の保存状態が変わりました。開き直してください。');
+      song.sourceNumber=replace.sourceNumber;song.id=replace.id;
+      index.songs[i]=song;
+    }else{
+      song.sourceNumber=index.next++;
+      song.id=1000000+song.sourceNumber;
+      index.songs.push(song);
+    }
+    meta.put({...record,original,pages},localKey(song.id));meta.put(index,'mscz-index');
+    return {song};
+  });
+}
+
+export function deleteSong(song){
+  return changeSongs((meta,assets,base,index,excluded)=>{
+    if(isLocal(song)){
+      const i=index.songs.findIndex(s=>s.id===song.id&&s.hash===song.hash);
+      if(i<0)throw Error('曲一覧を開き直してください。');
+      index.songs.splice(i,1);
+      meta.delete(localKey(song.id));meta.put(index,'mscz-index');
+    }else{
+      const target=base?.songs.find(s=>s.id===song.id&&s.title===song.title);
+      if(!target)throw Error('保存用ファイルが更新されました。曲一覧を開き直してください。');
+      excluded[target.id]=target.title;
+      meta.put(excluded,'excluded');
+      // Delete the actual PDF, MSCZ, pages, layers and playback data.
+      // Existing IDs stay stable for all remaining favorites.
+      for(const key of requiredAssets([target]).keys()){
+        const request=assets.get(key);
+        request.onsuccess=()=>{
+          base.bytes=Math.max(0,(base.bytes||0)-(request.result?.blob?.size||request.result?.data?.byteLength||0));
+          assets.delete(key);
+          if(++done===count){
+            if(base.songs.length)meta.put(base,'library');else meta.delete('library');
+          }
+        };
+      }
+      base.songs=base.songs.filter(s=>s.id!==target.id);
+      const count=requiredAssets([target]).size;
+      let done=0;
+      base.assetCount-=count;
+    }
+  });
+}
+

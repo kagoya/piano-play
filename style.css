@@ -691,3 +691,31 @@ body.face-menu #faceOpen{margin-right:auto}
 
 .release-panel{display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between;border-top:1px solid var(--line);padding-top:12px;margin-top:14px;font-size:13px;color:#705333}
 .release-panel button{min-height:42px}
+
+/* Local scores and per-song storage controls */
+.setup-actions,.removal-actions{display:flex;flex-wrap:wrap;gap:10px}
+#storageDialog h2,#removeDialog h2{margin:0;line-height:1.45}
+.storage-method{padding:15px 0;border-bottom:1px solid var(--line)}
+.storage-method h3{font-size:15px;margin:0}
+.storage-method p,#storageDialog>p{margin:6px 0;line-height:1.6}
+.storage-method button{margin-top:5px;width:100%;min-height:46px}
+#restoreOption{display:flex;align-items:center;min-height:39px;gap:7px;font-size:13px}
+#restoreDeleted{width:18px;height:18px;accent-color:var(--ink)}
+#storageDialog #importStatus{font-size:14px;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
+#storageDialog #importStatus.error,#removeError{color:#942a20}
+#storageDialog progress{width:100%;margin:12px 0 2px}
+#storageDialog .release-panel{margin-top:12px}
+#editSongs{min-height:36px;color:var(--ink);font-weight:700;text-decoration:underline;text-underline-offset:3px}
+.song-edit-row{display:flex;align-items:center;gap:4px}
+.song-edit-row .song-item{flex:1;min-width:0;padding-left:4px;gap:5px}
+.song-edit-row .song-item .duration{display:none}
+.song-remove,.danger{min-height:44px;font-weight:600;border-radius:9px;font-size:13px}
+.song-remove{color:#a0291a;border:1px solid #dca89e;flex:none;padding:0 10px;background:#fff9f6}
+.danger{background:#a32e23;color:white;padding:0 16px}
+#removeDialog{max-width:430px}
+#removeTitle{font-size:18px;overflow-wrap:anywhere;line-height:1.6}
+#removeDialog .removal-actions{justify-content:flex-end;margin-top:18px}
+#removeOrigin{margin-bottom:6px}
+#localFilter{letter-spacing:0}
+#storageDialog .release-panel button{font-size:12px}
+@media(max-height:520px){#storageDialog{padding:14px 20px;max-height:93dvh}.storage-method{padding:9px 0}}

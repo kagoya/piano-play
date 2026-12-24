@@ -1,11 +1,12 @@
-// piano-release-52
-import { AnnotationView } from './annotations.js';
-import { metadata, asset, jsonAsset, importLibrary, verifyStored } from './library.js?release=52';
+// piano-release-53
+import { addMSCZ, loadLocal } from './score-import.js?release=53';
+import { AnnotationView } from './annotations.js?release=53';
+import { metadata, asset, jsonAsset, importLibrary, verifyStored, isLocal, deleteSong, removedCount } from './library.js?release=53';
 import { PianoPlayer, clamp } from './player.js';
 import { ScoreFollower } from './follow.js';
-import { beatPattern, readMeasureTiming } from './count-in.js';
+import { beatPattern, readMeasureTiming } from './count-in.js?release=53';
 import { ScoreOnlyMode } from './score-mode.js';
-import { HorizontalScore } from './horizontal.js';
+import { HorizontalScore } from './horizontal.js?release=53';
 import { PianoRoll } from './piano-roll.js';
 import { SplitScore } from './split-score.js';
 import { setupPulseControls } from './pulse-controls.js';
@@ -170,15 +171,19 @@ specialFilter.dataset.stars = '-1';
 specialFilter.setAttribute('aria-pressed', 'false');
 specialFilter.textContent = '● 特別版';
 specialFilter.hidden = true;
-document.querySelector('.filters').append(specialFilter);
+const localFilter=document.createElement('button');
+localFilter.id='localFilter';localFilter.dataset.stars='-2';localFilter.hidden=true;
+localFilter.setAttribute('aria-pressed','false');localFilter.textContent='追加曲';
+document.querySelector('.filters').append(specialFilter,localFilter);
+let editing=false,removing=null,busy=false;
 const songSubtitle = document.createElement('div');
 songSubtitle.id = 'songSubtitle';
 songSubtitle.hidden = true;
 $('songTitle').after(songSubtitle);
 const isSpecial = s => s.collection === 'special';
-const bookName = s => ({red:'赤',green:'緑',blue:'青',special:'特'}[s.collection]||'');
+const bookName = s => ({red:'赤',green:'緑',blue:'青',special:'特',mscz:'追'}[s.collection]||'');
 const fullTitle = s => s.subtitle ? s.title + '（' + s.subtitle + '）' : s.title;
-const rating = s => isSpecial(s) ? '●' : '★'.repeat(s.stars);
+const rating = s => isLocal(s) ? 'MSCZ' : isSpecial(s) ? '●' : '★'.repeat(s.stars);
 const scoreNumber=s=>bookName(s)+String(s.sourceNumber||s.id).padStart(2,'0');
 // Read the introduction from the private score so the offline copy and MSCZ agree.
 const introDialog = $('introDialog');
@@ -203,11 +208,17 @@ introDialog.addEventListener('click', e => {
 function renderList() {
   const query = $('search').value.trim().normalize('NFKC').toLocaleLowerCase('ja');
   const special = songs.some(isSpecial);
+  localFilter.hidden=!songs.some(isLocal);
+  if(localFilter.hidden&&starFilter===-2)selectFilter(0);
+  if(!songs.length)editing=false;
+  $('editSongs').hidden=!songs.length;
+  $('editSongs').textContent=editing?'完了':'編集';
+  $('editSongs').setAttribute('aria-pressed',String(editing));
   specialFilter.hidden = !special;
   if (!special && starFilter === -1) selectFilter(0);
   const words = query.split(/\s+/);
   const filtered = songs.filter(s => {
-    if (starFilter === -1 ? !isSpecial(s) : starFilter && s.stars !== starFilter) return false;
+    if (starFilter === -2 ? !isLocal(s) : starFilter === -1 ? !isSpecial(s) : starFilter && s.stars !== starFilter) return false;
     if (onlyFavorites && !favorites.has(s.id)) return false;
     const text = [scoreNumber(s), fullTitle(s), s.keywords, isSpecial(s) ? '● 特別版' : ''].join(' ').normalize('NFKC').toLocaleLowerCase('ja');
     return words.every(word => text.includes(word));
@@ -232,9 +243,15 @@ function renderList() {
     }
     details.append(stars, duration); info.append(details); b.append(num, info);
     if (favorites.has(song.id)) { const heart = document.createElement('span'); heart.className = 'heart'; heart.textContent = '♥'; b.append(heart); }
-    b.addEventListener('click', () => selectSong(song)); $('songList').append(b);
+    b.addEventListener('click', () => selectSong(song));
+    if(editing){
+      const row=document.createElement('div');row.className='song-edit-row';
+      const remove=document.createElement('button');remove.type='button';remove.className='song-remove';remove.textContent='削除';
+      remove.setAttribute('aria-label',fullTitle(song)+'を削除');
+      remove.onclick=()=>askRemove(song);row.append(b,remove);$('songList').append(row);
+    }else $('songList').append(b);
   }
-  if (!filtered.length) { const p = document.createElement('p'); p.className = 'empty'; p.textContent = '該当する曲がありません。'; $('songList').append(p); }
+  if (!filtered.length) { const p = document.createElement('p'); p.className = 'empty'; p.textContent = songs.length?'該当する曲がありません。':'「曲を保存・更新」で楽譜を追加できます。'; $('songList').append(p); }
 }
 function showLibrary(open) { $('library').classList.toggle('open', open); $('backdrop').hidden = !open; $('openLibrary').setAttribute('aria-expanded', String(open)); if (open) $('search').focus(); }
 function updateFavorite() { const on = selected && favorites.has(selected.id); $('favoriteButton').textContent = on ? '♥' : '♡'; $('favoriteButton').setAttribute('aria-pressed', String(!!on)); $('favoriteButton').setAttribute('aria-label', on ? 'お気に入りから削除' : 'お気に入りに追加'); }
@@ -257,18 +274,25 @@ async function selectSong(song) {
     :song.collection==='green' && song.reviewStatus==='inferred'
     ?'原本で読めない箇所は、同じフレーズや前後の音から補いました。'
     :song.reviewStatus==='inferred'?'原本で欠けている音符・指番号を参考動画から補完しています。欠損した歌詞は前後の文脈から補っています。':'原本との照合が未完了です。音符・リズム・指番号・歌詞には確認中の箇所があります。';
-  $('songMeta').textContent = isSpecial(song)
+  $('songMeta').textContent = isLocal(song)
+    ? '追加曲　·　MSCZ　·　'+song.pages+'ページ　·　'+song.measureCount+'小節　·　'+song.noteCount+'打鍵'
+    : isSpecial(song)
     ? '● 特別版　·　ドレミ付き　·　' + song.pages + 'ページ'
     : `${bookName(song)?bookName(song)+'の楽譜　·　':''}難易度 ${'★'.repeat(song.stars)}　·　${song.pages}ページ　·　原本 p.${song.sourcePages.join('–')}`;
   document.title = `${fullTitle(song)} — わたしのピアノ`; $('duration').textContent = time(song.duration); $('currentTime').textContent = '0:00'; $('progress').value = 0;
   $('repeat').value = 'off'; $('practiceHint').textContent = '速度を変えても、音程はそのまま。';
   const prefix = String(song.id).padStart(2, '0') + '/';
   try {
-    const [data, pdf, mscz, ...pages] = await Promise.all([jsonAsset(prefix + 'notes.json'), asset(prefix + 'score.pdf'), asset(prefix + 'score.mscz'), ...Array.from({length:song.pages},(_,i)=>asset(prefix + `page-${i+1}.webp`))]);
+    const local=isLocal(song)?await loadLocal(song):null;
+    const [data, pdf, mscz, ...pages] = local?[local.data,null,local.original,...local.pages]:await Promise.all([jsonAsset(prefix + 'notes.json'), asset(prefix + 'score.pdf'), asset(prefix + 'score.mscz'), ...Array.from({length:song.pages},(_,i)=>asset(prefix + `page-${i+1}.webp`))]);
     if (id !== requestId) return;
-    if (!Array.isArray(data.notes) || !data.notes.length || !Number.isFinite(data.duration) || data.duration <= .5) throw new Error('再生データが正しくありません。');
+    if (!Array.isArray(data.notes) || !data.notes.length || !Number.isFinite(data.duration) || data.duration <= 0) throw new Error('再生データが正しくありません。');
     let measureTiming=[],written=[],introduction='';
-    try {
+    if(local){
+      measureTiming=data.timing;written=data.written;introduction=data.introduction;
+      $('reviewNotice').hidden=!song.repairs?.length;
+      $('reviewNotice').textContent=song.repairs?.length?'練習用に自動補正しました。'+song.repairs.join('、')+'。元のMSCZはそのままです。':'';
+    }else try {
       measureTiming=await readMeasureTiming(mscz,data.tempo,score=>{
         introduction=score.querySelector('metaTag[name="曲紹介"]')?.textContent.trim() || '';
         written=writtenNotes(score);
@@ -277,7 +301,9 @@ async function selectSong(song) {
     if(id!==requestId)return;
     setIntro(song,introduction);
     $('countIn').disabled=!measureTiming.length;
-    revokeURLs(); $('pdfLink').href = blobURL(pdf); $('msczLink').href = blobURL(mscz); $('msczLink').download = fullTitle(song) + '.mscz';
+    revokeURLs(); $('pdfLink').hidden=!pdf;
+    if(pdf)$('pdfLink').href=blobURL(pdf);else $('pdfLink').removeAttribute('href');
+     $('msczLink').href = blobURL(mscz); $('msczLink').download = fullTitle(song) + '.mscz';
     $('pageCount').textContent = `全${song.pages}ページ`; $('pageSelect').replaceChildren(); $('score').replaceChildren();
     for (let index=0;index<pages.length;index++) {
       const p=index+1, option=document.createElement('option');option.value=p;option.textContent=`${p} / ${song.pages}`;$('pageSelect').append(option);
@@ -290,15 +316,15 @@ async function selectSong(song) {
     $('annotationNotice').hidden=!!song.annotationLayers;
     if(song.annotationLayers){
       try{
-        const blobs=await Promise.all(Array.from({length:song.pages},(_,i)=>asset(prefix+`page-${i+1}.svgd`)));
+        const blobs=local?pages:await Promise.all(Array.from({length:song.pages},(_,i)=>asset(prefix+`page-${i+1}.svgd`)));
         if(id!==requestId)return;
-        await annotations.load([...$('score').querySelectorAll('.score-paper img')],blobs);
+        await annotations.load([...$('score').querySelectorAll('.score-paper img')],blobs,!!local);
       }catch(e){if(id===requestId){annotations.clear();$('annotationNotice').hidden=false;toast(e.message);}}
       if(id!==requestId)return;
     }
     follower.load(data.tracking,data.duration,song.pages,annotations.bounds());
     horizontal.load(follower.measures,annotations.pages);
-    const targets=practiceNotes(data.notes,follower.measures,written);
+    const targets=local?data.notes:practiceNotes(data.notes,follower.measures,written);
     feedback.load(targets,written);
     roll.load(annotations.pages,written);
     player.load(data,measureTiming,targets);player.setCountIn(measureTiming.length?Number($('countIn').value):0); player.setRate(Number($('speed').value)); ready=true; pulseControls.refresh(); $('play').disabled=false; $('status').textContent='再生できます'; updateTransport();
@@ -605,23 +631,31 @@ const standalone = () => matchMedia('(display-mode: standalone)').matches || nav
 function openStorage() {
   faceReader.close();
   $('standaloneHint').textContent = standalone() ? 'ホーム画面アプリで開いています。この画面で曲を保存してください。' : 'iPadでは、ホーム画面に追加してから、そのアイコンで開き直して読み込んでください。PCでもこの画面から保存できます。';
+  $('restoreDeleted').checked=false;$('restoreOption').hidden=true;
+  removedCount().then(n=>{$('restoreOption').hidden=!n;}).catch(()=>{});
   $('storageDialog').showModal();
 }
 $('openStorage').addEventListener('click',openStorage);$('setupImport').addEventListener('click',openStorage);$('closeStorage').addEventListener('click',()=>$('storageDialog').close());
 $('chooseLibrary').addEventListener('click',()=>$('libraryFile').click());
-async function loadSavedLibrary() {
+async function loadSavedLibrary(preferred,keep=false) {
   let info=await verifyStored();
   songs=info?.songs||[];renderList();
   $('setupPanel').hidden=!!info;document.querySelector('.practice').hidden=!info;document.querySelector('.score-section').hidden=!info;document.querySelector('.main-footer').hidden=!info;
-  if(info){$('storageState').textContent=offlineShellReady?`${songs.length}曲 保存済み · PCなしで使えます`:`${songs.length}曲 保存済み · アプリの保存を準備中`;const requested=Number(new URLSearchParams(location.search).get('song'));await selectSong(songs.find(s=>s.id===requested)||songs.find(s=>s.id===store.get('lastSong',1))||songs[0]);}
-  else{$('songTitle').textContent='わたしのピアノ';$('songMeta').textContent='PCなしで使える、あなただけの練習室。';$('songNumber').textContent='YOUR OFFLINE PIANO ROOM';$('storageState').textContent='曲はまだ保存されていません';}
+  if(info){$('storageState').textContent=offlineShellReady?`${songs.length}曲 保存済み · PCなしで使えます`:`${songs.length}曲 保存済み · アプリの保存を準備中`;const requested=Number(new URLSearchParams(location.search).get('song'));if(!keep||!songs.some(s=>s.id===selected?.id))
+    await selectSong(songs.find(s=>s.id===preferred)||songs.find(s=>s.id===requested)||songs.find(s=>s.id===store.get('lastSong',1))||songs[0]);}
+  else{
+    ++requestId;ready=false;selected=null;player.pause();player.standalone.stop();faceReader.close();
+    scoreMode.exit();annotations.clear();follower.clear();horizontal.load([],[]);split.clear();roll.clear();feedback.clear();
+    revokeURLs();$('score').replaceChildren();$('play').disabled=true;updateFavorite();$('openIntro').hidden=true;$('introText').textContent='';
+    $('reviewNotice').hidden=true;$('songSubtitle').hidden=true;
+    document.title='わたしのピアノ';$('songTitle').textContent='わたしのピアノ';$('songMeta').textContent='PCなしで使える、あなただけの練習室。';$('songNumber').textContent='YOUR OFFLINE PIANO ROOM';$('storageState').textContent='曲はまだ保存されていません';}
 }
 const updater=$('checkRelease');
 if(updater){
   updater.onclick=()=>{if(!$('chooseLibrary').disabled)location.assign('./update.html');};
   // A page that is already running keeps its old JS until it is reopened.
   navigator.serviceWorker?.addEventListener('controllerchange',async()=>{
-    if(!(await caches.has('piano-offline:' + new URL('./',import.meta.url).pathname + ':v52'))){
+    if(!(await caches.has('piano-offline:' + new URL('./',import.meta.url).pathname + ':v53'))){
       updater.textContent='新版を開く';
       if(!$('chooseLibrary').disabled)toast('アプリを更新しました。「曲を保存・更新」から新版を開けます。');
     }
@@ -634,27 +668,96 @@ const prepareShell=(async()=>{
     if (!existing?.active || existing.active.scriptURL!==new URL('./sw.js',import.meta.url).href) await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
     else existing.update().catch(()=>{});
     await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('アプリの保存を完了できません。オンラインで開き直してください。')),120000))]);
-    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v52');
-    for(const file of ['index.html','app.js','library.js','player.js', 'metronome.js','pulse-controls.js','metronome-samples.js','mic-wait.js','mic-staff.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','measure-tap.js','annotations.js','horizontal.js','piano-roll.js','split-score.js','note-feedback.js','face-signal.js','face-camera.js','face-reader.js','face-roll.js','face-score.js','face-worker.js','mp-vision.js','mp-wasm.js','mp-vision.wasm','face_landmarker.task','MEDIAPIPE_LICENSE.txt','MEDIAPIPE_NOTICE.txt','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href,{ignoreSearch:true})))throw new Error('アプリ・音源・顔認識用のファイルが不足しています。オンラインで開き直してください。');
+    const cache=await caches.open('piano-offline:' + new URL('./',import.meta.url).pathname + ':v53');
+    for(const file of ['score-import.js','mscz-reader.js','score-engraver.js','score-glyphs.js','SCORE_NOTICES.txt','index.html','app.js','library.js','player.js', 'metronome.js','pulse-controls.js','metronome-samples.js','mic-wait.js','mic-staff.js','piano-input.js','count-in.js','pako-inflate.js','piano-samples.js','piano.bank','follow.js','score-mode.js','measure-tap.js','annotations.js','horizontal.js','piano-roll.js','split-score.js','note-feedback.js','face-signal.js','face-camera.js','face-reader.js','face-roll.js','face-score.js','face-worker.js','mp-vision.js','mp-wasm.js','mp-vision.wasm','face_landmarker.task','MEDIAPIPE_LICENSE.txt','MEDIAPIPE_NOTICE.txt','style.css','manifest.webmanifest','icon-192.png','icon-512.png'])if(!(await cache.match(new URL('./'+file,location.href).href,{ignoreSearch:true})))throw new Error('アプリ・音源・顔認識用のファイルが不足しています。オンラインで開き直してください。');
     offlineShellReady=true;const info=await metadata();if(info)$('storageState').textContent=`${info.songs.length}曲 保存済み · PCなしで使えます`;
-    $('offlineHint').textContent='アプリ本体の保存は完了しています。保存用ファイルを選ぶと、楽譜もこの端末に保存されます。';
+    $('offlineHint').textContent='オフラインの準備ができました。楽譜はこの端末にだけ保存されます。';
   }catch(e){$('offlineHint').textContent=e.message;$('storageState').textContent='オフライン準備が未完了です';}
 })();
-$('libraryFile').addEventListener('change',async()=>{
-  const file=$('libraryFile').files[0];if(!file)return;
-  if(updater)updater.disabled=true;
-  player.standalone.stop();player.pause();$('chooseLibrary').disabled=true;$('closeStorage').disabled=true;$('importProgress').hidden=false;$('importStatus').textContent='ファイルを確認しています…';
+$('editSongs').onclick=()=>{editing=!editing;renderList();};
+function askRemove(song){
+  if(busy)return;
+  removing=song;
+  $('removeOrigin').textContent=scoreNumber(song)+'　·　'+(isLocal(song)?'MSCZから追加':'保存用ファイルから取り込み');
+  $('removeTitle').textContent=fullTitle(song);
+  $('removeHint').textContent='この曲の譜面・再生データ・お気に入りを削除します。元のファイルには影響しません。'+
+    (isLocal(song)?'元のMSCZから再追加できます。':'再度必要になったら、保存用ファイルの取り込み時に「削除した曲も取り込み直す」を選びます。');
+  $('removeError').hidden=true;$('removeDialog').showModal();
+}
+$('cancelRemove').onclick=()=>$('removeDialog').close();
+$('removeDialog').oncancel=e=>{if(busy)e.preventDefault();};
+$('confirmRemove').onclick=async()=>{
+  if(!removing||busy)return;
+  const song=removing,active=selected?.id===song.id;
+  const neighbor=songs[songs.indexOf(song)+1]||songs[songs.indexOf(song)-1];
+  busy=true;$('confirmRemove').disabled=$('cancelRemove').disabled=true;
   try{
-    const info=await importLibrary(file,(n,total)=>{$('importProgress').max=total;$('importProgress').value=n;$('importStatus').textContent=`保存の準備 ${n} / ${total}`;});
-    await prepareShell;
-    let persistent=false;try{persistent=await navigator.storage?.persist?.()||false;}catch{}
-    await loadSavedLibrary();
-    $('importStatus').textContent=offlineShellReady?`${info.songs.length}曲・全${info.songs.reduce((a,s)=>a+s.pages,0)}ページを保存しました。PCを停止して使えます。`:'曲は保存しました。アプリのオフライン準備は未完了です。オンラインで開き直してください。';
-    if(!persistent)$('offlineHint').textContent='保存用ファイルを「ファイル」アプリに保管してください。サイトデータの削除や空き容量不足で保存が消えた場合に、読み込み直せます。';
-    toast(offlineShellReady?`${info.songs.length}曲を保存しました。PCなしで使えます。`:'曲を保存しました。オフライン準備を確認してください。');
-  }catch(e){$('importStatus').textContent=e.message;toast(e.message);}
-  finally{if(updater)updater.disabled=false;$('chooseLibrary').disabled=false;$('closeStorage').disabled=false;$('libraryFile').value='';}
-});
+    if(active){player.pause();player.standalone.stop();}
+    await deleteSong(song);
+    favorites.delete(song.id);store.set('favorites',[...favorites]);
+    $('removeDialog').close();removing=null;
+    if(active)store.set('lastSong',neighbor?.id||null);
+    await loadSavedLibrary(neighbor?.id,!active);
+    if(!songs.length)showLibrary(false);
+    else if(active&&editing&&matchMedia('(max-width: 900px)').matches)showLibrary(true);
+    toast('「'+song.title+'」をこの端末から削除しました。');
+  }catch(e){$('removeError').textContent=e.message;$('removeError').hidden=false;toast(e.message);}
+  finally{busy=false;$('confirmRemove').disabled=$('cancelRemove').disabled=false;}
+};
+function clearFilters(){
+  editing=false;selectFilter(0);$('search').value='';onlyFavorites=false;
+  $('favoritesOnly').setAttribute('aria-pressed','false');$('favoritesOnly').textContent='♡ お気に入り';
+}
+function lockImport(on){
+  busy=on;
+  for(const id of ['chooseLibrary','chooseMSCZ','closeStorage','checkRelease','restoreDeleted'])$(id).disabled=on;
+  $('importProgress').hidden=!on;
+  $('importProgress').removeAttribute('value');
+}
+$('storageDialog').oncancel=e=>{if(busy)e.preventDefault();};
+$('chooseMSCZ').onclick=()=>$('msczFile').click();
+$('quickMSCZ').onclick=()=>$('msczFile').click();
+async function takeFile(input){
+  const file=input.files[0];if(!file||busy)return;
+  const single=/\.mscz$/i.test(file.name);
+  if(!$('storageDialog').open)openStorage();
+  const message=$('importStatus');
+  message.classList.remove('error');message.textContent='ファイルを確認しています…';
+  player.standalone.stop();player.pause();lockImport(true);
+  try{
+    if(single){
+      const {song,duplicate}=await addMSCZ(file,songs,t=>{message.textContent=t;});
+      clearFilters();
+      await loadSavedLibrary(song.id);
+      const result=duplicate?'同じMSCZが登録済みです。':song.repairs.length?'自動補正して保存しました。':'検査して保存しました。';
+      message.textContent='「'+song.title+'」　'+result+' '+song.measureCount+'小節・'+song.noteCount+'打鍵';
+      if(ready){
+        $('storageDialog').close();toast(message.textContent);
+        const active=$('songList').querySelector('.active');
+        if(active)$('songList').scrollTop=Math.max(0,active.offsetTop-$('songList').offsetTop-30);
+      }
+      else throw Error('再生準備が完了しませんでした。元のMSCZを確認してください。');
+    }else{
+      if(!/\.pianolib$/i.test(file.name))throw Error('MSCZ または保存用ファイル（.pianolib）を選んでください。');
+      const info=await importLibrary(file,(n,total)=>{
+        $('importProgress').max=total;$('importProgress').value=n;
+        message.textContent='保存の準備　'+n+' / '+total;
+      },$('restoreDeleted').checked);
+      clearFilters();await loadSavedLibrary();
+      $('restoreDeleted').checked=false;$('restoreOption').hidden=!(await removedCount());
+      const local=songs.filter(isLocal).length;
+      message.textContent=info.songs.length+'曲・全'+info.songs.reduce((a,s)=>a+s.pages,0)+'ページを保存しました。'+
+        (local?'追加曲'+local+'曲も残っています。':'')+(offlineShellReady?'PCを停止して使えます。':'');
+      toast(message.textContent);
+    }
+    navigator.storage?.persist?.().catch(()=>{});
+    $('offlineHint').textContent='復元に備えて、元のファイルも「ファイル」アプリに残してください。';
+  }catch(e){
+    message.classList.add('error');message.textContent=e.message||'ファイルを読み込めませんでした。';
+    message.scrollIntoView({block:'nearest'});toast(message.textContent);
+  }finally{lockImport(false);input.value='';}
+}
+for(const id of ['libraryFile','msczFile'])$(id).onchange=()=>takeFile($(id));
 try{
   await loadSavedLibrary();
   const link = new URL(location.href);

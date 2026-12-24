@@ -3,16 +3,17 @@ import { upperDirection } from './follow.js';
 const NS='http://www.w3.org/2000/svg';
 const tags=new Set(['svg','title','desc','path','polyline','polygon','line','rect','circle','ellipse','g','defs','clipPath']);
 const attrs=new Set(['xmlns','version','baseProfile','viewBox','width','height','class','d','fill','fill-rule','points','stroke','stroke-linecap','stroke-linejoin','stroke-miterlimit','stroke-width','transform','x','y','x1','x2','y1','y2','cx','cy','r','rx','ry','id','clip-path','clip-rule','opacity']);
-export function parseLayer(raw) {
+const textAttrs=new Set(['text-anchor','font-size','font-family','font-weight']);
+export function parseLayer(raw,local=false) {
   if(raw.byteLength>8000000)throw new Error('譜面の表示データが大きすぎます。');
   const text=new TextDecoder().decode(raw);
   if(/<!DOCTYPE|<!ENTITY|<\?/i.test(text.replace(/^\s*<\?xml[^?]*\?>/,'')))throw new Error('譜面の表示データが正しくありません。');
   const doc=new DOMParser().parseFromString(text,'image/svg+xml'),root=doc.documentElement;
   if(root.localName!=='svg'||root.namespaceURI!==NS||doc.querySelector('parsererror'))throw new Error('譜面を読み取れません。');
   for(const el of [root,...root.querySelectorAll('*')]){
-    if(el.namespaceURI!==NS||!tags.has(el.localName))throw new Error('未対応の譜面データです。');
+    if(el.namespaceURI!==NS||(!tags.has(el.localName)&&!(local&&el.localName==='text')))throw new Error('未対応の譜面データです。');
     for(const a of el.attributes){
-      if(!attrs.has(a.name)||/javascript:|data:|https?:|url\(/i.test(a.value)&&!(a.name==='xmlns'&&a.value===NS)&&!(a.name==='clip-path'&&/^url\(#[\w-]+\)$/.test(a.value)))throw new Error('未対応の譜面属性です。');
+      if((!attrs.has(a.name)&&!(local&&el.localName==='text'&&textAttrs.has(a.name)))||/javascript:|data:|https?:|url\(/i.test(a.value)&&!(a.name==='xmlns'&&a.value===NS)&&!(a.name==='clip-path'&&/^url\(#[\w-]+\)$/.test(a.value)))throw new Error('未対応の譜面属性です。');
     }
   }
   return root;
@@ -72,9 +73,9 @@ export class AnnotationView {
   }
     for(const kind of ['fingers','solfege'])for(const input of this.colors[kind]){input.disabled=!this.available;input.value=this[kind==='fingers'?'fingerColor':'solfegeColor'];}
   }
-  async load(images,blobs){
+  async load(images,blobs,local=false){
     const generation=this.generation;
-    const pages=await Promise.all(blobs.map(async(blob,i)=>({image:images[i],root:parseLayer(inflateRaw(new Uint8Array(await blob.arrayBuffer()))),urls:new Map()})));
+    const pages=await Promise.all(blobs.map(async(blob,i)=>({image:images[i],root:parseLayer(local?new Uint8Array(await blob.arrayBuffer()):inflateRaw(new Uint8Array(await blob.arrayBuffer())),local),urls:new Map()})));
     if(generation!==this.generation)return;
     this.pages=pages;this.available=true;this.sync();await this.apply();
   }

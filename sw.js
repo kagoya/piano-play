@@ -1,8 +1,8 @@
 const SCOPE = new URL('./', self.location.href).pathname;
 const PREFIX = `piano-offline:${SCOPE}:`;
-const VERSION = 52;
+const VERSION = 53;
 const CACHE = PREFIX + 'v' + VERSION;
-const FILES = ['index.html', 'app.js', 'library.js', 'player.js', 'metronome.js', 'pulse-controls.js', 'metronome-samples.js', 'mic-wait.js', 'mic-staff.js', 'piano-input.js', 'count-in.js', 'pako-inflate.js', 'PAKO_LICENSE.txt', 'piano-samples.js', 'piano.bank', 'follow.js', 'score-mode.js','measure-tap.js', 'annotations.js', 'horizontal.js', 'piano-roll.js', 'split-score.js', 'note-feedback.js', 'face-signal.js', 'face-camera.js', 'face-reader.js','face-roll.js','face-score.js', 'face-worker.js', 'mp-vision.js', 'mp-wasm.js', 'mp-vision.wasm', 'face_landmarker.task', 'MEDIAPIPE_LICENSE.txt', 'MEDIAPIPE_NOTICE.txt', 'style.css', 'icon.svg', 'icon-192.png', 'icon-512.png', 'manifest.webmanifest', 'THIRD_PARTY_NOTICES.md'];
+const FILES = ['score-import.js','mscz-reader.js','score-engraver.js','score-glyphs.js','SCORE_NOTICES.txt','index.html', 'app.js', 'library.js', 'player.js', 'metronome.js', 'pulse-controls.js', 'metronome-samples.js', 'mic-wait.js', 'mic-staff.js', 'piano-input.js', 'count-in.js', 'pako-inflate.js', 'PAKO_LICENSE.txt', 'piano-samples.js', 'piano.bank', 'follow.js', 'score-mode.js','measure-tap.js', 'annotations.js', 'horizontal.js', 'piano-roll.js', 'split-score.js', 'note-feedback.js', 'face-signal.js', 'face-camera.js', 'face-reader.js','face-roll.js','face-score.js', 'face-worker.js', 'mp-vision.js', 'mp-wasm.js', 'mp-vision.wasm', 'face_landmarker.task', 'MEDIAPIPE_LICENSE.txt', 'MEDIAPIPE_NOTICE.txt', 'style.css', 'icon.svg', 'icon-192.png', 'icon-512.png', 'manifest.webmanifest', 'THIRD_PARTY_NOTICES.md'];
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);

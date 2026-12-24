@@ -18,8 +18,8 @@ async function update() {
   for (let i=0; i<480; i++) {
     if (!reg.installing && !reg.waiting && reg.active?.state === 'activated' && sw.controller === reg.active) {
       const v = await version(sw.controller);
-      if (v >= 52) {
-        el('result').textContent = 'v' + v + ' を確認しました。166曲版を読み込めます。';
+      if (v >= 53) {
+        el('result').textContent = 'v' + v + ' を確認しました。MSCZと166曲版を読み込めます。';
         el('enter').hidden = false;
         return;
       }
