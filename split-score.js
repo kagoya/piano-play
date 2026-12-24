@@ -22,7 +22,7 @@ function pageRows(root){
     for(let i=0;i<lines.length;i+=10){
       const top=lines[i],bottom=lines[i+9];
       rows.push({top,bottom,y:(top-view.y)/view.height,first:top,last:bottom,
-        left:view.x,right:view.x+view.width,ink:[]});
+        left:view.x,right:view.x+view.width,ink:[],geometry:[]});
     }
     for(const el of page.children){
       const kind=el.getAttribute('class');
@@ -43,6 +43,7 @@ function pageRows(root){
       const direction=upperDirection(kind)&&rows.find(r=>r.top>=cy);
       const row=direction||rows.reduce((a,b)=>distance(b)<distance(a)?b:a);
       row.ink.push(el);
+      row.geometry.push({kind,left,right,top,bottom});
       row.first=Math.min(row.first,top);row.last=Math.max(row.last,bottom);
       // Directions after a final bar line can extend beyond the paper.
       row.left=Math.min(row.left,left-view.width*.008);

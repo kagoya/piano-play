@@ -26,7 +26,10 @@ export function writtenNotes(score) {
           const tpc=Number(note.querySelector('tpc')?.textContent);
           const letter=((tpc-14)*4%7+7)%7, accidental=Math.floor((tpc-13)/7);
           const step=Math.floor((pitch-accidental)/12)*7+letter;
-          list.push({pitch:pitch+octaveShift,hand,y:((clef==='F'?33:45)-step)/2,
+          const digit=note.querySelector('Fingering > text')?.textContent.trim();
+          const finger=/^[1-5](?:[-–][1-5])?$/.test(digit)?digit:'';
+          list.push({pitch:pitch+octaveShift,hand,letter,accidental,finger,
+            hidden:note.querySelector('visible')?.textContent==='0',y:((clef==='F'?33:45)-step)/2,
             tied:!!note.querySelector('Spanner[type="Tie"] > prev')});
         }
       }
@@ -122,7 +125,7 @@ export function indexNotes(layout,measures,notes,written) {
 }
 
 export class NoteFeedback {
-  constructor(line,split) {this.line=line;this.split=split;this.painted=[];}
+  constructor(line,split,roll) {this.line=line;this.split=split;this.roll=roll;this.painted=[];}
   load(notes,written) {
     this.clear();
     this.notes=notes;
@@ -143,7 +146,7 @@ export class NoteFeedback {
   }
   show(feedback,held,position=0) {
     const line=this.line;
-    const row=this.split?.activeSvg;
+    const row=this.roll?.activeSvg||this.split?.activeSvg;
     if(this.last===feedback && this.lastHeld===held && this.horizontal===line.active && this.row===row && position<this.nextTie) return;
     this.clear();
     this.row=row;
@@ -168,6 +171,11 @@ export class NoteFeedback {
       } else if(row) {
         const staff=this.split.rows[Number(row.dataset.row)];
         if(staff.page!==page||Math.abs(staff.y-block.system.y)>.002)continue;
+        if(this.roll?.activeSvg){
+          const head=this.roll.head(glyph.el);
+          if(head){head.classList.add(state);this.painted.push(head);}
+          continue;
+        }
         const el=glyph.el.cloneNode(true);
         el.classList.add(state,'split-hit');
         row.append(el);

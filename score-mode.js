@@ -1,38 +1,50 @@
 export class ScoreOnlyMode {
-  constructor({root,player,follower,horizontal,onLayoutChange,onEnter,onError}){
-    Object.assign(this,{root,player,follower,horizontal,onLayoutChange,onEnter,onError,active:false,timer:null});
+  constructor({root,player,follower,horizontal,roll,onLayoutChange,onEnter,onError}){
+    Object.assign(this,{root,player,follower,horizontal,roll,layout:'vertical',onLayoutChange,onEnter,onError,active:false,timer:null});
     this.controls=document.getElementById('scoreOnlyControls');
     this.playButton=document.getElementById('scoreOnlyPlay');
     document.getElementById('scoreOnly').addEventListener('click',()=>this.enter());
     document.getElementById('scoreOnlyExit').addEventListener('click',()=>this.exit());
-    this.playButton.addEventListener('click',()=>{document.getElementById('play').click();this.showControls();});
+    this.playButton.addEventListener('click',()=>{document.getElementById('play').click();if(!this.roll.active||!this.player.playing)this.showControls();});
     this.controls.addEventListener('pointerdown',()=>this.showControls());
     this.toggle=document.getElementById('switchLayout');
-    this.toggle.addEventListener('click',()=>this.enter(!this.horizontal.active));
+    this.toggle.addEventListener('click',()=>this.enter(this.horizontal.active?'vertical':'horizontal'));
+    this.rollToggle=document.getElementById('switchRoll');
+    this.rollToggle.addEventListener('click',()=>this.enter(this.roll.active?'vertical':'roll'));
     document.addEventListener('keydown',event=>{
       if(this.active&&event.key==='Escape'){event.preventDefault();this.exit();}
     });
   }
-  enter(line=this.horizontal.active){
-    if(this.active&&line===this.horizontal.active)return true;
-    if(line)try{this.horizontal.prepare();}catch(e){this.onError(e);return false;}
+  enter(layout=this.layout){
+    if(this.active&&layout===this.layout)return true;
+    const line=layout==='horizontal',rolling=layout==='roll';
+    try{
+      if(line)this.horizontal.prepare();
+      if(rolling)this.roll.prepare();
+    }catch(e){this.onError(e);return false;}
+    this.layout=layout;
     if(!this.active){
       this.onEnter?.();this.active=true;
       this.returnFocus=document.activeElement;
     }
     document.body.classList.add('score-only');
     document.body.classList.toggle('horizontal',line);
-    this.follower.setContinuous(!line);
+    document.body.classList.toggle('rolling',rolling);
+    this.follower.setContinuous(!line&&!rolling);
+    if(rolling)this.roll.open();else this.roll.close();
+    this.rollToggle.textContent=rolling?'縦スクロール':'ピアノロール';
+    document.getElementById('rollTempo').hidden=!rolling;
     if(line)this.horizontal.open(this.player.position);else this.horizontal.close();
     this.toggle.textContent=line?'縦スクロール':'横スクロール';
     this.onLayoutChange();this.sync();this.showControls();
     this.playButton.focus({preventScroll:true});
+    if(rolling&&this.player.playing)this.hideControls();
     return true;
   }
   exit(){
     if(!this.active)return;this.active=false;this.hideControls();
-    this.horizontal.close();
-    document.body.classList.remove('score-only','horizontal');this.follower.setContinuous(false);
+    this.horizontal.close();this.roll.close();this.layout='vertical';
+    document.body.classList.remove('score-only','horizontal','rolling');this.follower.setContinuous(false);
     document.getElementById('scoreOnlyCount').hidden=true;
     this.onLayoutChange();this.returnFocus?.focus({preventScroll:true});
   }
@@ -45,6 +57,7 @@ export class ScoreOnlyMode {
     if(this.active&&this.wasPlaying&&!this.player.playing)this.showControls();
     this.wasPlaying=this.player.playing;
     this.toggle.hidden=!this.horizontal.available;
+    this.rollToggle.hidden=!this.roll.available;
     document.getElementById('scoreOnlyResumeActions').hidden=this.player.playing;
     this.playButton.textContent=this.player.playing?'Ⅱ 一時停止':this.player.waitMode?'▶ 練習開始':'▶ 再生';
     this.playButton.setAttribute('aria-label',this.player.playing?'譜面のみモードの再生を一時停止':'譜面のみモードで再生');
